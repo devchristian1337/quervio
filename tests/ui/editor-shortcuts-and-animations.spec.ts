@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openContextMenu } from "./context-menu";
 
 type IpcWindow = Window & {
   __TAURI_INTERNALS__: {
@@ -182,18 +183,15 @@ test("Glide Data Grid context menu exports (CSV/XLSX/Markdown) and handles expor
   });
 
   // CSV export error surfaces an explicit error toast
-  await grid.click({ button: "right", position: { x: 160, y: 50 }, force: true });
-  await page.getByRole("menuitem", { name: /Save as CSV/i }).click();
+  await (await openContextMenu(page, grid, { x: 160, y: 50 })).getByRole("menuitem", { name: /Save as CSV/i }).click();
   await expect(page.getByText("Export failed", { exact: true })).toBeVisible();
   await expect(page.getByText("CSV rejects formula-like text", { exact: true })).toBeVisible();
 
   // XLSX export succeeds and shows confirmation toast
-  await grid.click({ button: "right", position: { x: 160, y: 50 }, force: true });
-  await page.getByRole("menuitem", { name: /Save as Excel/i }).click();
+  await (await openContextMenu(page, grid, { x: 160, y: 50 })).getByRole("menuitem", { name: /Save as Excel/i }).click();
   await expect(page.getByText(/Saved .* as XLSX/)).toBeVisible();
 
   // Markdown export succeeds
-  await grid.click({ button: "right", position: { x: 160, y: 50 }, force: true });
-  await page.getByRole("menuitem", { name: /Save as Markdown/i }).click();
+  await (await openContextMenu(page, grid, { x: 160, y: 50 })).getByRole("menuitem", { name: /Save as Markdown/i }).click();
   await expect(page.getByText(/Saved .* as Markdown/)).toBeVisible();
 });

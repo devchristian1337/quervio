@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openContextMenu } from "./context-menu";
 
 type IpcWindow = Window & {
   __TAURI_INTERNALS__: {
@@ -64,12 +65,33 @@ test("ValueViewer keeps Ctrl+C and Escape isolated from ResultGrid", async ({ pa
   await expect(dialog).toBeHidden();
 
   // Grid cell selection (column 1, row 0) must still be intact after Escape closed ValueViewer.
-  await grid.click({ position: { x: 160, y: 50 }, button: "right", force: true });
-  await page.getByRole("menuitem", { name: /^Copy\b/ }).first().click();
+  const menu = await openContextMenu(page, grid, { x: 160, y: 50 });
+  await menu.getByRole("menuitem", { name: /^Copy\b/ }).first().click();
   await expect.poll(() => page.evaluate(() => (window as unknown as IpcWindow).copiedRange)).toEqual({
     rows: [[0, 1]],
     columns: [[1, 2]],
   });
+});
+
+test("SqlEditor pastes text when the clipboard event lists no types", async ({ page }) => {
+  await gotoMock(page);
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  await page.locator(".monaco-editor").click({ position: { x: 80, y: 12 } });
+
+  // WebKitGTK reports this for text that Quervio itself put on the X11
+  // clipboard: getData returns it, but types and items are empty.
+  const handled = await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "SELECT 42;");
+    Object.defineProperty(data, "types", { value: [] });
+    Object.defineProperty(data, "items", { value: [] });
+    const paste = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(paste);
+    return paste.defaultPrevented;
+  });
+
+  expect(handled).toBe(true);
+  await expect(page.locator(".monaco-editor .view-lines")).toHaveText("SELECT 42;");
 });
 
 test("ResultGrid ignores stale result_sort from a previous run and handles Clear sort errors", async ({ page }) => {

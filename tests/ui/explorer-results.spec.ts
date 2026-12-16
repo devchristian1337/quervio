@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openContextMenu } from "./context-menu";
 
 type CopyRange = { columns: [number, number][]; rows: [number, number][] };
 type IpcWindow = Window & {
@@ -225,8 +226,12 @@ test("frozen leading columns stay selectable after horizontal scrolling", async 
   await page.keyboard.insertText("SELECT 1;");
   await page.getByRole("button", { name: "Execute", exact: true }).click();
   const grid = page.getByTestId("data-grid-canvas");
-  await grid.click({ button: "right", position: { x: 90, y: 18 }, force: true });
-  await page.getByRole("menuitem", { name: "Freeze Columns Through Here", exact: true }).click();
+  const menu = await openContextMenu(page, grid, { x: 90, y: 18 });
+  await menu.getByRole("menuitem", { name: "Freeze Columns Through Here", exact: true }).click();
+  // The closed menu hands focus back to the editor a moment after it goes:
+  // a click on the grid before that would lose the grid's focus to the editor.
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
   await page.evaluate(() => {
     const target = window as unknown as IpcWindow;
     const internal = target.__TAURI_INTERNALS__;
@@ -243,6 +248,5 @@ test("frozen leading columns stay selectable after horizontal scrolling", async 
   await page.keyboard.press("ControlOrMeta+c");
   await expect.poll(() => page.evaluate(() => (window as unknown as IpcWindow).copiedRange))
     .toEqual({ rows: [[0, 1_000_000]], columns: [[0, 1]] });
-  await grid.click({ button: "right", position: { x: 90, y: 18 }, force: true });
-  await page.getByRole("menuitem", { name: "Unfreeze Columns", exact: true }).click();
+  await (await openContextMenu(page, grid, { x: 90, y: 18 })).getByRole("menuitem", { name: "Unfreeze Columns", exact: true }).click();
 });

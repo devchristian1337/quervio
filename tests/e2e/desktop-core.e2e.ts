@@ -64,11 +64,13 @@ describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Wind
     await tour.waitForDisplayed({ timeout: 10000 });
     const nextBtn = await $("[data-tour-primary]");
     await nextBtn.click();
+    // The step count is screen-reader text: WebKitWebDriver's getText skips
+    // visually hidden text, so read it as assistive technology does.
     await browser.waitUntil(
-      async () => {
-        const status = await $("[data-product-tour] [role='status']");
-        return (await status.getText()).includes("Step 2 of 7");
-      },
+      async () =>
+        (await browser.execute(
+          () => document.querySelector("[data-product-tour] [role='status']")?.textContent ?? "",
+        )).includes("Step 2 of 7"),
       { timeout: 5000, timeoutMsg: "Tour did not advance to step 2" },
     );
     await saveDesktopScreenshot("desktop-02-product-tour");

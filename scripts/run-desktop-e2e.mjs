@@ -218,6 +218,15 @@ try {
   delete env.QUERVIO_TEST_SERVER;
   delete env.QUERVIO_TEST_USER;
   delete env.QUERVIO_TEST_PASSWORD;
+  if (isWindows) {
+    // The tauri service fetches msedgedriver with Windows PowerShell. Started
+    // from PowerShell 7, as in CI, it would inherit 7's module path and load
+    // an Expand-Archive that needs .NET APIs Windows PowerShell lacks. Without
+    // the variable, Windows PowerShell rebuilds its own default module path.
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === "psmodulepath") delete env[key];
+    }
+  }
 
   const wdioCli = path.join(root, "node_modules", "@wdio", "cli", "bin", "wdio.js");
   const wdioArgs = [wdioCli, "run", path.join(root, "wdio.tauri.conf.ts")];

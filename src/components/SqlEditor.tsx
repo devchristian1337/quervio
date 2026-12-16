@@ -144,6 +144,10 @@ export default memo(function SqlEditor({ tabId, initialText }: { tabId: string; 
       // Hover, suggestions and signatures may pass the editor's edges:
       // on the first lines a hover above the text was cut off by them.
       fixedOverflowWidgets: true,
+      // Paste-as rebuilds the text from the clipboard's types, which WebKitGTK
+      // leaves empty for X11 text without a plain "text/plain" target, as
+      // Quervio's own clipboard writes it: Ctrl+V then pasted nothing on Linux.
+      pasteAs: { enabled: false },
     }),
     [options],
   );
