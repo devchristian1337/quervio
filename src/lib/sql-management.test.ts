@@ -188,6 +188,23 @@ describe("administrative scripts", () => {
         onUpdate: "NO ACTION",
       }),
     ).toThrow());
+  it("makes every primary key column non-nullable without changing other columns", () => {
+    const sql = tableScript({
+      schema: "dbo", name: "Orders",
+      columns: ["Id", "Line", "Amount"].map((name) => ({ ...column, name, nullable: true })),
+      primaryKey: ["Id", "Line"],
+    });
+    expect(sql).toContain("[Id] int NOT NULL");
+    expect(sql).toContain("[Line] int NOT NULL");
+    expect(sql).toContain("[Amount] int NULL");
+    expect(sql).toContain("PRIMARY KEY ([Id], [Line])");
+  });
+  it("never silently omits STOPAT when there are no transaction logs", () => {
+    const full = { path: "full.bak", kind: "database" as const, position: 1 };
+    expect(() => restoreScript("copy", [full], "2026-01-05T10:35", [], true, false))
+      .toThrow(/STOPAT.*transaction log/);
+    expect(restoreScript("copy", [full], "", [], true, false)).toContain("FILE=1, RECOVERY");
+  });
   it("restores a chain without recovering intermediate backups", () => {
     const script = restoreScript(
       "copy",

@@ -75,12 +75,14 @@ describe("formatScript", () => {
     );
   });
 
-  it("reads GO lines with Rust's whitespace and counts", async () => {
+  it("reads GO lines with Rust's whitespace and unsigned counts", () => {
     // U+FEFF is not White_Space for batch.rs, so this is not a separator.
     expect(goLines("CREATE PROCEDURE dbo.p AS SELECT 1\n﻿go\nDROP TABLE dbo.t\n")).toEqual([]);
-    // Rust parses `+5` as a count, so this one is a separator, kept as written.
-    expect(goLines("SELECT 1\ngo +5\nSELECT 2\n")).toEqual([{ kind: "go", line: "go +5" }]);
-    expect(await format("SELECT 1\ngo +5\nSELECT 2\n")).toBe("SELECT 1\ngo +5\n\nSELECT 2\n");
+    for (const count of ["+2", "-1"]) {
+      const text = `SELECT 1\nGO ${count}\nSELECT 2`;
+      expect(splitOnGo(text)).toEqual([{ kind: "batch", text }]);
+    }
+    expect(goLines("SELECT 1\ngo 005\nSELECT 2\n")).toEqual([{ kind: "go", line: "go 005" }]);
     expect(goLines("SELECT 1\ngo 99999999999\n")).toEqual([]);
   });
 

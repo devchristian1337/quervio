@@ -47,9 +47,16 @@ let restoreFailed = false;
 let restoring: Promise<void> | undefined;
 let pendingSave = Promise.resolve(true);
 let saveFailed = false;
+let revision = 0;
+
+/** Changes synchronously, even while the next autosave is still debounced. */
+export function recoveryRevision(): number {
+  return revision;
+}
 
 /** Saves the open tabs soon; called on every edit and tab change. */
 export function scheduleSave() {
+  revision++;
   if (!restored) return;
   window.clearTimeout(timer);
   timer = window.setTimeout(() => void saveNow(), 500);
@@ -140,6 +147,7 @@ useQueries.subscribe((state, previous) => {
     state.activeId !== previous.activeId ||
     state.tabs.some(
       (t, i) =>
+        t.connectionId !== previous.tabs[i]?.connectionId ||
         t.database !== previous.tabs[i]?.database ||
         t.title !== previous.tabs[i]?.title ||
         t.filePath !== previous.tabs[i]?.filePath ||

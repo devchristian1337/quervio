@@ -132,15 +132,15 @@ export function splitOnGo(script: string): Piece[] {
  * The repeat count when `line` is a GO separator, exactly as
  * `separator` in batch.rs decides it: Unicode White_Space between words
  * (not U+FEFF, which JavaScript's `\s` includes) and a count that Rust
- * parses as a u32, a leading `+` included.
+ * accepts as a u32 made of ASCII digits only.
  */
 function goCount(line: string): number | null {
   const comment = line.indexOf("--");
   const words = (comment === -1 ? line : line.slice(0, comment)).split(/\p{White_Space}+/u).filter(Boolean);
   if (words.length === 0 || !/^go$/i.test(words[0])) return null;
   if (words.length === 1) return 1;
-  if (words.length > 2 || !/^\+?\d+$/.test(words[1])) return null;
-  const count = Number(words[1].replace(/^\+/, ""));
+  if (words.length > 2 || !/^\d+$/.test(words[1])) return null;
+  const count = Number(words[1]);
   return count <= 0xffff_ffff ? count : null;
 }
 

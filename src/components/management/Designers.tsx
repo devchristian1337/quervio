@@ -277,7 +277,8 @@ export function TableDesigner({ tab }: { tab: ToolTab }) {
                     <div role="cell" className="flex justify-center px-2">
                       <Check
                         aria-label={`Column ${i + 1} nullable`}
-                        checked={c.nullable}
+                        checked={c.nullable && !model.primaryKey.includes(c.name)}
+                        disabled={model.primaryKey.includes(c.name)}
                         onChange={(nullable) => change(i, { nullable })}
                       />
                     </div>

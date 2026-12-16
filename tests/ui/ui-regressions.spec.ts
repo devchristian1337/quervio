@@ -245,7 +245,16 @@ test("TableDesigner keeps primaryKey in sync on rename/remove and enables DROP w
   await openTool(page, "Table Designer");
   await page.getByLabel("Table", { exact: true }).fill("Orders");
   await page.getByLabel("Column 1 name", { exact: true }).fill("Id");
-  await page.getByRole("checkbox", { name: "Column 1 primary key", exact: true }).check();
+  const nullable = page.getByRole("checkbox", { name: "Column 1 nullable", exact: true });
+  const primaryKey = page.getByRole("checkbox", { name: "Column 1 primary key", exact: true });
+  await expect(nullable).toBeChecked();
+  await primaryKey.check();
+  await expect(nullable).not.toBeChecked();
+  await expect(nullable).toBeDisabled();
+  await primaryKey.uncheck();
+  await expect(nullable).toBeEnabled();
+  await expect(nullable).toBeChecked();
+  await primaryKey.check();
 
   // Rename PK column: stays checked and valid with no orphaned column error.
   await page.getByLabel("Column 1 name", { exact: true }).fill("OrderId");

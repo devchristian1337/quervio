@@ -38,18 +38,26 @@ export async function cutSelection() {
   const model = editor?.getModel();
   const selection = editor?.getSelection();
   if (!editor || !model || !selection || selection.isEmpty()) return;
+  const version = model.getVersionId();
   await copySelection();
-  if (current !== editor || editor.getModel() !== model) return;
+  // The range belongs to the version we copied. Never delete newer text.
+  if (current !== editor || editor.getModel() !== model || model.getVersionId() !== version) return;
   editor.executeEdits("cut", [{ range: selection, text: "" }]);
   editor.pushUndoStop();
   editor.focus();
 }
 
 export async function pasteClipboard() {
+  const editor = current;
+  const model = editor?.getModel();
+  const selection = editor?.getSelection();
+  if (!editor || !model || !selection) return;
+  const version = model.getVersionId();
   const text = inTauri() ? await readText() : await navigator.clipboard.readText();
-  if (!current || !text) return;
-  current.focus();
-  current.trigger("keyboard", "paste", { text });
+  if (!text || current !== editor || editor.getModel() !== model || model.getVersionId() !== version) return;
+  if (!editor.getSelection()?.equalsSelection(selection)) return;
+  editor.focus();
+  editor.trigger("keyboard", "paste", { text });
 }
 
 export function selectAll() {

@@ -1,5 +1,43 @@
 import { test, expect } from "@playwright/test";
 
+test("closing saves edits made while the recovery snapshot is being written", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  const editor = page.locator(".monaco-editor");
+  await editor.click({ position: { x: 80, y: 12 } });
+  await page.keyboard.insertText("SELECT 1;");
+  type ExitWindow = Window & {
+    __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<unknown> };
+    finishWrite?: () => void;
+    closing: Promise<boolean>;
+  };
+  await page.evaluate(async () => {
+    const target = window as unknown as ExitWindow;
+    const internal = target.__TAURI_INTERNALS__;
+    const invoke = internal.invoke;
+    const path = "/src/lib/exit.ts";
+    const { settleBeforeExit } = await import(/* @vite-ignore */ path);
+    internal.invoke = async (command, args) => {
+      if (command === "management_shutdown") return;
+      if (command === "tabs_save" && !target.finishWrite)
+        await new Promise<void>((resolve) => { target.finishWrite = resolve; });
+      return invoke(command, args);
+    };
+    target.closing = settleBeforeExit();
+  });
+  await page.waitForFunction(() => !!(window as unknown as ExitWindow).finishWrite);
+  await page.keyboard.insertText("SELECT 2;");
+  const result = await page.evaluate(async () => {
+    const target = window as unknown as ExitWindow;
+    target.finishWrite!();
+    const closing = await target.closing;
+    return { closing, saved: JSON.parse(localStorage.getItem("quervio.mock.tabs")!).tabs[0].text };
+  });
+  expect(result).toEqual({ closing: true, saved: "SELECT 1;SELECT 2;" });
+  await page.reload();
+  await expect(editor.locator(".view-lines")).toContainText("SELECT 1;SELECT 2;");
+});
+
 test("warns on autosave failure and retries without losing editor text", async ({ page }) => {
   test.setTimeout(60000);
   await page.goto("/?mock", { waitUntil: "domcontentloaded" });

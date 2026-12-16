@@ -180,6 +180,40 @@ test("designer draft survives switching tools and execution requires a preview",
   await expect(dialog).toContainText("no SQL was submitted");
 });
 
+test("restore requires a log for STOPAT and includes the time once a log is selected", async ({ page }) => {
+  await page.evaluate(() => {
+    const internal = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (command: string, args: { resource?: { kind: string } }) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const invoke = internal.invoke;
+    internal.invoke = async (command, args) => {
+      if (command === "management_read" && args.resource?.kind === "backupHeader") {
+        return {
+          columns: ["DatabaseName", "Position", "BackupType", "CheckpointLSN", "LastLSN", "FirstLSN"],
+          rows: [["SalesDB", "1", "1", "100", "120", "80"], ["SalesDB", "2", "2", "130", "160", "120"]],
+          truncated: false,
+        };
+      }
+      return invoke(command, args);
+    };
+  });
+  await openTool(page, "backup");
+  await page.getByRole("tab", { name: "Restore chain" }).click();
+  await page.getByLabel(/Server-side backup path/).fill("C:/test.bak");
+  await page.getByRole("button", { name: "Inspect backup media" }).click();
+  const headers = page.getByText("SalesDB", { exact: true });
+  await headers.first().click();
+  await page.getByLabel(/Destination database \(existing/).fill("SalesCopy");
+  const preview = page.getByRole("button", { name: "Preview backup / restore" });
+  await expect(preview).toBeEnabled();
+  await page.getByLabel(/STOPAT/).fill("2026-01-05T10:35");
+  await expect(page.getByRole("alert")).toContainText("STOPAT requires a transaction log backup");
+  await expect(preview).toBeDisabled();
+  await headers.nth(1).click();
+  await preview.click();
+  await expect(page.getByRole("dialog").locator("pre")).toContainText("STOPAT=N'2026-01-05 10:35'");
+});
+
 test("designer rejects SQL fragments in type fields", async ({ page }) => {
   await openTool(page, "table");
   await page.getByLabel("Table", { exact: true }).fill("UiDraft");

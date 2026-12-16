@@ -71,8 +71,14 @@ export function tableScript(
     table.primaryKey.some((name) => !table.columns.some((c) => c.name === name))
   )
     throw new Error("Primary key columns must exist in the table.");
-  if (!original)
-    return `CREATE TABLE ${target} (\n  ${[...table.columns.map(column), ...(table.primaryKey.length ? [`PRIMARY KEY (${table.primaryKey.map(n).join(", ")})`] : [])].join(",\n  ")}\n);`;
+  if (!original) {
+    const definitions = table.columns.map((c) =>
+      column(table.primaryKey.includes(c.name) ? { ...c, nullable: false } : c),
+    );
+    if (table.primaryKey.length)
+      definitions.push(`PRIMARY KEY (${table.primaryKey.map(n).join(", ")})`);
+    return `CREATE TABLE ${target} (\n  ${definitions.join(",\n  ")}\n);`;
+  }
   if (table.schema !== original.schema || table.name !== original.name)
     throw new Error("Change schema and object names in the SQL editor.");
   // An existing column is the one that carries its original name; a column
@@ -284,6 +290,8 @@ export function restoreScript(
   const point = stopAt ? new Date(stopAt) : null;
   if (point && Number.isNaN(point.getTime()))
     throw new Error("Invalid point-in-time timestamp.");
+  if (point && !sources.some((source) => source.kind === "log"))
+    throw new Error("STOPAT requires a transaction log backup. Add one or clear the restore time.");
   return sources
     .map((source, i) => {
       if (
