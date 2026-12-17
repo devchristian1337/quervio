@@ -113,6 +113,28 @@ export async function invokeTauriWithChannel<T = unknown>(
 }
 
 /**
+ * Waits until the First Launch Tour card stops moving. It springs to each
+ * step's target, and a click computed before it lands can miss its buttons.
+ */
+export async function waitForTourCardToSettle(): Promise<void> {
+  let last = "";
+  let still = 0;
+  await browser.waitUntil(
+    async () => {
+      const bounds = await browser.execute(() => {
+        const rect = document.querySelector("[data-tour-card]")?.getBoundingClientRect();
+        return rect ? `${rect.left},${rect.top},${rect.width},${rect.height}` : "";
+      });
+      still = bounds !== "" && bounds === last ? still + 1 : 0;
+      last = bounds;
+      // Two unchanged intervals: a slow frame can repeat one position mid-flight.
+      return still >= 2;
+    },
+    { timeout: 10000, interval: 150, timeoutMsg: "First launch tour card kept moving" },
+  );
+}
+
+/**
  * Dismisses the First Launch Tour if it is currently visible.
  */
 export async function dismissTourIfOpen(): Promise<boolean> {
@@ -120,6 +142,7 @@ export async function dismissTourIfOpen(): Promise<boolean> {
   if (await tour.isExisting()) {
     const closeBtn = await browser.$('button[aria-label="Close tour"]');
     if (await closeBtn.isDisplayed()) {
+      await waitForTourCardToSettle();
       await closeBtn.click();
       await browser.waitUntil(async () => !(await (await browser.$("[data-product-tour]")).isExisting()), {
         timeout: 10000,

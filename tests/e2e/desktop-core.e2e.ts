@@ -9,6 +9,7 @@ import {
   invokeTauriWithChannel,
   saveDesktopScreenshot,
   waitForAppReady,
+  waitForTourCardToSettle,
 } from "./helpers/tauri.ts";
 
 describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Windowing", () => {
@@ -63,6 +64,7 @@ describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Wind
     const tour = await $("[data-product-tour]");
     await tour.waitForDisplayed({ timeout: 10000 });
     const nextBtn = await $("[data-tour-primary]");
+    await waitForTourCardToSettle();
     await nextBtn.click();
     // The step count is screen-reader text: WebKitWebDriver's getText skips
     // visually hidden text, so read it as assistive technology does.

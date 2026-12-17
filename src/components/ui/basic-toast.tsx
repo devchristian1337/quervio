@@ -25,8 +25,17 @@ interface ToastOptions {
   action?: { label: string; onClick: () => void };
 }
 
+// Success toasts close after two seconds, too soon to reach their button.
+const ACTION_DURATION = 10_000;
+
 const show = (type: ToastType) => (title: string, options: ToastOptions = {}) =>
-  toaster.create({ title, description: options.description, action: options.action, type });
+  toaster.create({
+    title,
+    description: options.description,
+    action: options.action,
+    type,
+    ...(options.action && { duration: ACTION_DURATION }),
+  });
 
 /** Shows a notification: toast.success, toast.error, toast.warning or toast.info. */
 export const toast = {

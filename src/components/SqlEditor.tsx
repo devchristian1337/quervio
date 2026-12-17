@@ -182,7 +182,8 @@ export default memo(function SqlEditor({ tabId, initialText }: { tabId: string; 
             options={editorOptions}
             onMount={(editor) => {
               registerEditor(editor);
-              editor.focus();
+              // A dialog opened while Monaco was loading keeps its focus.
+              if (!document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) editor.focus();
               const model = editor.getModel();if (model) syncLanguage(model);
               // Execute, Cancel, New Query and the rest are app shortcuts
               // (src/lib/shortcuts.ts), so they work everywhere and can be changed.

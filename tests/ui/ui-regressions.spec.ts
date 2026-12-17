@@ -94,6 +94,22 @@ test("SqlEditor pastes text when the clipboard event lists no types", async ({ p
   await expect(page.locator(".monaco-editor .view-lines")).toHaveText("SELECT 42;");
 });
 
+test("Reset all settings keeps its Undo toast long enough to use", async ({ page }) => {
+  await gotoMock(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Results", exact: true }).click();
+  await settings.getByRole("combobox").first().click();
+  await page.getByRole("option", { name: "Compact", exact: true }).click();
+
+  await settings.getByRole("button", { name: "Reset all settings", exact: true }).click();
+  await expect(settings.getByRole("combobox").first()).not.toContainText("Compact");
+  // Success toasts close after two seconds unless they carry an action.
+  await page.waitForTimeout(3000);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(settings.getByRole("combobox").first()).toContainText("Compact");
+});
+
 test("ResultGrid ignores stale result_sort from a previous run and handles Clear sort errors", async ({ page }) => {
   await gotoMock(page);
   await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
