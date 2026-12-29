@@ -34,6 +34,10 @@ winget install --manifest packaging\winget\0.1.35
 winget settings --disable LocalManifestFiles
 ```
 
+La policy WinGet 1.5.1 richiede una privacy policy pubblica: `PrivacyUrl` punta a
+[PRIVACY.md](../../PRIVACY.md) sul branch `main`. Aggiorna quel file quando
+cambiano i servizi contattati, i dati salvati o la gestione delle credenziali.
+
 ## Versioni successive
 
 Il workflow [WinGet](../../.github/workflows/winget.yml) parte quando una bozza
