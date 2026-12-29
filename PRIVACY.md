@@ -61,7 +61,7 @@ sandbox folder. **Settings › About** shows the exact location.
 | --- | --- |
 | Saved connections: name, server, user name, default database, options. No passwords | `connections.json` |
 | Open query tabs, including unsaved SQL, as readable text | `tabs.json` and `tabs.json.bak` |
-| Preferences | `settings.json` |
+| Preferences | `settings.json`, and `settings.json.bak` when a file that could not be read was replaced |
 | Microsoft Entra account record: account name and identifiers, no tokens | `identity.json`, on Linux in `~/.config/com.quervio.app` |
 | Optional components you install or select | `components` |
 | Diagram layouts and whether you have seen the tour | The WebView's local storage |
