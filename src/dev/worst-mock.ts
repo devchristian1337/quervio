@@ -305,7 +305,6 @@ function worstPlan() {
 type Send = (event: unknown) => void;
 
 function executeWorst(mode: Mode, send: Send, planMode: string | undefined) {
-  send({ type: "batchStarted", batch: 0, firstLine: 0 });
   if (planMode && planMode !== "none") send({ type: "plan", xml: worstPlan() });
   const sets = mode === "empty" ? 0 : mode === "one" ? 1 : 60;
   for (let set = 0; set < sets; set++) {

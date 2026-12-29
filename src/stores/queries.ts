@@ -573,8 +573,6 @@ export const useQueries = create<QueriesState>((set, get) => {
                 : event.outcome === "succeeded" && t.resultSets.length > 0 ? "results" : "messages",
             }));
             break;
-          case "batchStarted":
-            break;
         }
       };
       try {

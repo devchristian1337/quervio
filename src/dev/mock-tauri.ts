@@ -214,7 +214,6 @@ mockIPC(async (cmd, args) => {
     case "query_execute": {
       const channel = a.onEvent as Channel<ExecutionEvent>;
       const send = (event: ExecutionEvent) => channel.onmessage(event);
-      send({ type: "batchStarted", batch: 0, firstLine: 0 });
       if ((a.options as {planMode?: string} | undefined)?.planMode !== "none" && (a.options as {planMode?: string} | undefined)?.planMode) send({type: "plan", xml: PLAN});
       // WAITFOR DELAY '00:00:05' makes the mock slow, to see the running state.
       const wait = /waitfor\s+delay\s+'00:00:(\d\d)'/i.exec(String(a.script));

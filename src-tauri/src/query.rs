@@ -67,7 +67,7 @@ const PREVIEW_CHARS: usize = 500;
 const GONE: &str = "that result set no longer exists";
 const NOT_CONNECTED: &str = "this Query Tab is not connected";
 
-/// What `query_execute` sends: an Execution Event, or several Messages and
+/// What an Execution sends the page: an Execution Event, or several Messages and
 /// row counts in one.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
@@ -92,7 +92,9 @@ const MESSAGE_BATCH_MAX: usize = 1000;
 /// for up to MESSAGE_BATCH_WINDOW. Each Channel send is a script run on the
 /// window's thread: ten thousand PRINTs or INSERTs without NOCOUNT, one send
 /// each, would hold the window for seconds. Order is kept: any other event
-/// first sends the Messages before it. Ends when the sender is dropped.
+/// first sends the Messages before it. Batch starts stay here: the page does
+/// not show them, and one per GO would keep the Messages of a long script from
+/// ever gathering. Ends when the sender is dropped.
 fn forward_events(
     on_event: Channel<Delivery>,
 ) -> (
@@ -116,6 +118,9 @@ fn forward_events(
                     None => break,
                 },
             };
+            if matches!(event, ExecutionEvent::BatchStarted { .. }) {
+                continue;
+            }
             if !is_message(&event) {
                 let _ = on_event.send(Delivery::Event(event));
                 continue;
@@ -125,6 +130,7 @@ fn forward_events(
             while items.len() < MESSAGE_BATCH_MAX {
                 match tokio::time::timeout_at(deadline, receiver.recv()).await {
                     Ok(Some(next)) if is_message(&next) => items.push(next),
+                    Ok(Some(ExecutionEvent::BatchStarted { .. })) => {}
                     Ok(Some(next)) => {
                         pending = Some(next);
                         break;
@@ -386,7 +392,7 @@ pub async fn query_sqlcmd_execute(
     confirmed: bool,
     allow_destructive: bool,
     options: ExecuteOptions,
-    on_event: Channel<ExecutionEvent>,
+    on_event: Channel<Delivery>,
 ) -> CommandResult<Outcome> {
     use quervio_core::sqlcmd::Step;
     use std::io::Write;
@@ -419,6 +425,7 @@ pub async fn query_sqlcmd_execute(
     let started = std::time::Instant::now();
     let results = run.results.clone();
     let mut active = run.session.lock().await;
+    let (events, forwarder) = forward_events(on_event);
     let mut lost = false;
     let mut outcome = Outcome::Succeeded;
     let mut exit_on_error = false;
@@ -492,7 +499,7 @@ pub async fn query_sqlcmd_execute(
                                         }
                                         _ => {}
                                     }
-                                    let _ = on_event.send(event);
+                                    let _ = events.send(event);
                                 },
                             )
                             .await;
@@ -523,7 +530,7 @@ pub async fn query_sqlcmd_execute(
                                         write_error = Some(error.to_string());
                                     }
                                 }
-                                let _ = on_event.send(sqlcmd_message(text, false));
+                                let _ = events.send(sqlcmd_message(text, false));
                             })
                             .await;
                         if let Some(error) = write_error {
@@ -532,7 +539,7 @@ pub async fn query_sqlcmd_execute(
                         if let Err(error) = exit_result {
                             if cancel.is_cancelled() {
                                 outcome = Outcome::Cancelled;
-                                let _ = on_event.send(sqlcmd_message(
+                                let _ = events.send(sqlcmd_message(
                                     cancel.cancellation_message().into(),
                                     cancel.is_timed_out(),
                                 ));
@@ -582,7 +589,7 @@ pub async fn query_sqlcmd_execute(
                         if let Some(pid)=pid {
                             crate::processes::terminate_tree(pid).await;
                         }
-                        outcome=Outcome::Cancelled;let _=on_event.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;
+                        outcome=Outcome::Cancelled;let _=events.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;
                     };
                     for (bytes, error) in [(&result.stdout, false), (&result.stderr, true)] {
                         if !bytes.is_empty() {
@@ -595,7 +602,7 @@ pub async fn query_sqlcmd_execute(
                             if let Some(writer) = writer {
                                 writeln!(writer, "{text}").map_err(message)?;
                             }
-                            let _ = on_event.send(sqlcmd_message(text, error));
+                            let _ = events.send(sqlcmd_message(text, error));
                         }
                     }
                     if !result.status.success() {
@@ -634,7 +641,7 @@ pub async fn query_sqlcmd_execute(
                     let target = SessionTarget::new(connection.clone(), password.clone());
                     let opening=Session::open_with_timeout(&connection,password,"Quervio - SQLCMD",timeout);
                     let cancelled=async{loop{if cancel.is_cancelled(){break;}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};
-                    let mut next=tokio::select!{next=opening=>next.map_err(message)?,_=cancelled=>{outcome=Outcome::Cancelled;let _=on_event.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;}};
+                    let mut next=tokio::select!{next=opening=>next.map_err(message)?,_=cancelled=>{outcome=Outcome::Cancelled;let _=events.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;}};
                     // Everything that can fail comes before the switch: the tab
                     // is on one server or the other, never on the new one under
                     // the old one's name and Environment.
@@ -654,8 +661,8 @@ pub async fn query_sqlcmd_execute(
                         break 'steps;
                     }
                     *active = next;
-                    let _=on_event.send(ExecutionEvent::SessionChanged{server:info,connection_id:known_target.then_some(connection.id.clone()),connection_name:connection.display_name().to_string()});
-                    let _ = on_event.send(sqlcmd_message(
+                    let _=events.send(ExecutionEvent::SessionChanged{server:info,connection_id:known_target.then_some(connection.id.clone()),connection_name:connection.display_name().to_string()});
+                    let _ = events.send(sqlcmd_message(
                         "SQLCMD changed the server for this Query Tab.".into(),
                         false,
                     ));
@@ -673,10 +680,10 @@ pub async fn query_sqlcmd_execute(
     .await;
     if let Err(error) = result {
         outcome = Outcome::Failed;
-        let _ = on_event.send(sqlcmd_message(error, true));
+        let _ = events.send(sqlcmd_message(error, true));
     }
     let settled = active.settle().await;
-    let _ = on_event.send(ExecutionEvent::Finished {
+    let _ = events.send(ExecutionEvent::Finished {
         outcome,
         elapsed_ms: started.elapsed().as_millis() as u64,
         database: active.database().to_string(),
@@ -685,10 +692,13 @@ pub async fn query_sqlcmd_execute(
     drop(active);
     if settled.lost {
         state.drop_session(&tab_id).await;
-        let _ = on_event.send(ExecutionEvent::SessionClosed {
+        let _ = events.send(ExecutionEvent::SessionClosed {
             reason: SESSION_LOST.into(),
         });
     }
+    // Every event reaches the page before the command returns.
+    drop(events);
+    let _ = forwarder.await;
     Ok(outcome)
 }
 
@@ -1691,6 +1701,36 @@ mod tests {
         assert!(next.try_write().is_ok_and(|sets| sets.is_empty()));
         assert_eq!(reading.len(), 1);
         assert!(state.with_set("tab-1", 0, |_| ()).is_err());
+    }
+
+    #[tokio::test]
+    async fn messages_of_many_batches_reach_the_page_together_and_in_order() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let page = Arc::clone(&sent);
+        let (events, forwarder) = forward_events(Channel::new(move |body| {
+            let tauri::ipc::InvokeResponseBody::Json(json) = body else { panic!("not JSON") };
+            page.lock().unwrap().push(serde_json::from_str::<serde_json::Value>(&json).unwrap());
+            Ok(())
+        }));
+        // A script of 10,000 INSERTs, each followed by GO.
+        for batch in 0..10_000 {
+            events.send(ExecutionEvent::BatchStarted { batch, first_line: 0 }).unwrap();
+            events.send(ExecutionEvent::RowsAffected { count: batch as u64 }).unwrap();
+        }
+        events.send(ExecutionEvent::ResultSetFinished { index: 0, rows: 1 }).unwrap();
+        drop(events);
+        forwarder.await.unwrap();
+
+        let sent = sent.lock().unwrap();
+        assert!(sent.len() < 100, "{} deliveries", sent.len());
+        let (last, messages) = sent.split_last().unwrap();
+        assert_eq!(last["type"], "resultSetFinished");
+        let counts: Vec<u64> = messages
+            .iter()
+            .flat_map(|delivery| delivery["items"].as_array().cloned().unwrap_or_else(|| vec![delivery.clone()]))
+            .map(|item| item["count"].as_u64().unwrap())
+            .collect();
+        assert!(counts.into_iter().eq(0..10_000));
     }
 
     #[test]

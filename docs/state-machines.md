@@ -98,6 +98,8 @@ in `crates/quervio-core/src/execution.rs`.
   precedenti finisce su quelli.
 - E7. Un cambio di database già chiesto finisce prima che lo script parta; se fallisce, lo
   script non parte.
+- E8. Messaggi e conteggi di righe arrivano alla pagina raggruppati e in ordine, anche in modalità
+  SQLCMD (`forward_events`). Gli inizi di Batch restano in Rust: uno per ogni `GO` spezzerebbe i gruppi.
 
 | Da | Evento | A |
 |---|---|---|
