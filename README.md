@@ -112,6 +112,18 @@ cargo test --workspace -- --ignored --skip linux_keyring_round_trip_and_profile_
 The Linux keyring integration runs separately on a private bus with
 `bash scripts/test-linux-keyring.sh`; see [Linux support](docs/linux.md).
 
+### Performance measurements
+
+Three examples time the core in release mode: a synthetic Result Set of a million
+rows, Format Document as scripts grow, and login, queries and streaming on the test
+SQL Server (read-only, `QUERVIO_TEST_*` settings):
+
+```bash
+cargo run --release -p quervio-core --example bench_results
+cargo run --release -p quervio-core --example bench_format
+cargo run --release -p quervio-core --example bench_server
+```
+
 ### Query tab recovery
 
 Saving a `.sql` file writes the text captured when Save was requested. The

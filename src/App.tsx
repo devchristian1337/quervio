@@ -9,6 +9,7 @@ import { Workspace } from "@/components/management/Workspace";
 import { SqlcmdConfirmation } from "@/components/management/SqlcmdConfirmation";
 import { toast, Toaster } from "@/components/ui/basic-toast";
 import { SafetyDialogs } from "@/components/SafetyDialogs";
+import { preloadQueryTab } from "@/components/QueryWorkspace";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { SsmsImportDialog } from "@/components/SsmsImportDialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -114,6 +115,7 @@ export default function App() {
   useSettingsWarning();
   useRestoreTabs();
   useUpdateCheck();
+  useEffect(preloadQueryTab, []);
 
   return (
     <>

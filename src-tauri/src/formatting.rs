@@ -2,7 +2,7 @@
 //! The editor splits the script on GO and checks the result; Rust lays out
 //! each Batch.
 
-use quervio_core::sql_format::{Formatted, Style, format_batch};
+use quervio_core::sql_format::{Formatted, Style, format_batches};
 
 use crate::explorer::{CommandResult, message};
 
@@ -10,12 +10,7 @@ use crate::explorer::{CommandResult, message};
 /// script takes a moment.
 #[tauri::command]
 pub async fn format_sql(batches: Vec<String>, style: Style) -> CommandResult<Vec<Formatted>> {
-    tokio::task::spawn_blocking(move || {
-        batches
-            .iter()
-            .map(|batch| format_batch(batch, style))
-            .collect()
-    })
+    tokio::task::spawn_blocking(move || format_batches(&batches, style))
     .await
     .map_err(message)?
 }

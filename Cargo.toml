@@ -20,6 +20,8 @@ tempfile = "3"
 encoding_rs = "0.8"
 roxmltree = "0.21"
 base64 = "0.23"
+memchr = "2"
+rayon = "1"
 # Pinned exactly: 0.x API, see docs/adr/0006-formatter-sqruff.md
 sqruff-lib = "=0.44.0"
 

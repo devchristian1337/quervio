@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { toast } from "@/components/ui/basic-toast";
@@ -40,6 +40,7 @@ import { scriptForExecution, focusEditor, revealLine } from "@/lib/editor";
 import { ENVIRONMENTS } from "@/lib/environment";
 import { useGlobalShortcuts } from "@/lib/shortcuts";
 import { useShortcutLabel } from "@/lib/commands";
+import { loadable } from "@/lib/loadable";
 import { cn } from "@/lib/utils";
 import { useConnections } from "@/stores/connections";
 import { tabEnvironment, useQueries, type MessageLine, type QueryTab, type ResultSetSummary } from "@/stores/queries";
@@ -47,8 +48,26 @@ import { useSettings, type Density } from "@/stores/settings";
 import { GRID_SIZES } from "@/lib/result-column-widths";
 import { PlanViewer } from "@/components/management/PlanViewer";
 
-const SqlEditor = lazy(() => import("@/components/SqlEditor"));
-const ResultGrid = lazy(() => import("@/components/ResultGrid"));
+const SqlEditor = loadable(
+  () => import("@/components/SqlEditor").then((m) => m.default),
+  <Centered>Loading editor…</Centered>,
+);
+const ResultGrid = loadable(
+  () => import("@/components/ResultGrid").then((m) => m.default),
+  <Centered>Loading grid…</Centered>,
+);
+
+/**
+ * Loads the editor and the grid once the app is drawn and idle, so the first
+ * Query Tab and its first results do not wait for them. A failure is left to
+ * the component that needs them, which reports it.
+ */
+export function preloadQueryTab() {
+  const load = () => void SqlEditor.preload().then(ResultGrid.preload).catch(() => {});
+  // WebKitGTK has no requestIdleCallback.
+  if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 2000 });
+  else setTimeout(load, 200);
+}
 
 // Each part reads only what it shows: streamed output patches the tabs list
 // many times a second, and a background tab's run must not redraw the front one.
@@ -76,9 +95,7 @@ export const QueryWorkspace = memo(function QueryWorkspace() {
                 the panel while automaticLayout follows a sidebar resize. */}
             <ResizablePanel defaultSize={resultsVisible ? "60%" : "100%"} minSize={80} style={{ overflow: "hidden" }}>
               <ErrorBoundary label="The editor">
-                <Suspense fallback={<Centered>Loading editor…</Centered>}>
-                  <SqlEditor tabId={active.id} initialText={active.initialText} />
-                </Suspense>
+                <SqlEditor tabId={active.id} initialText={active.initialText} />
               </ErrorBoundary>
             </ResizablePanel>
             {resultsVisible && (
@@ -647,9 +664,7 @@ function Results({ tab }: { tab: QueryTab }) {
             style={single ? undefined : fill ? { minHeight: BIG_SET_HEIGHT } : { height: Math.min(heights[i], BIG_SET_HEIGHT) }}
           >
             <ErrorBoundary label="The results grid">
-              <Suspense fallback={<Centered>Loading grid…</Centered>}>
-                <ResultGrid tabId={tab.id} runId={tab.runId} set={set} />
-              </Suspense>
+              <ResultGrid tabId={tab.id} runId={tab.runId} set={set} />
             </ErrorBoundary>
           </NearViewport>
         );

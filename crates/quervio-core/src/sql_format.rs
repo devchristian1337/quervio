@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sqruff_lib::core::config::FluffConfig;
 use sqruff_lib::core::linter::core::Linter;
@@ -38,8 +39,108 @@ pub struct Formatted {
     pub unparsed_line: Option<usize>,
 }
 
+/// Lays out each Batch, in order, on every core.
+pub fn format_batches(batches: &[String], style: Style) -> Result<Vec<Formatted>, String> {
+    batches.par_iter().map(|batch| format_batch(batch, style)).collect()
+}
+
 /// Lays out one Batch: the statements in it, without GO lines.
+///
+/// sqruff takes milliseconds per statement, on one core. Statements that stand
+/// on their own are laid out apart, all cores at once, and put back together
+/// with the blank lines between them; the text is the one the whole Batch gives.
 pub fn format_batch(sql: &str, style: Style) -> Result<Formatted, String> {
+    let statements = independent_statements(sql);
+    if statements.len() < 2 {
+        return format_whole(sql, style);
+    }
+    let formatted: Vec<Formatted> = statements
+        .par_iter()
+        .map(|statement| format_whole(statement.text, style))
+        .collect::<Result<_, _>>()?;
+    // sqruff changes less around a statement it cannot parse, also in the
+    // statements next to it: only the whole Batch shows how much.
+    if formatted.iter().any(|formatted| formatted.unparsed_line.is_some()) {
+        return format_whole(sql, style);
+    }
+    let mut text = String::with_capacity(sql.len() * 2);
+    for (statement, formatted) in statements.iter().zip(formatted) {
+        // Up to two blank lines are kept, as sqruff's LT15 does.
+        for _ in 0..statement.blank_lines.min(2) {
+            text.push('\n');
+        }
+        text.push_str(&formatted.text);
+    }
+    Ok(Formatted { text, unparsed_line: None })
+}
+
+struct Statement<'a> {
+    text: &'a str,
+    /// Blank lines between the previous statement and this one.
+    blank_lines: usize,
+}
+
+/// The statements of a Batch, when each ends with a `;` at the end of its line
+/// and none can be inside another; nothing otherwise. A Batch with a word that
+/// opens a block or a module body, or a comment that configures sqruff, is
+/// left whole, and so is one whose quotes or parentheses do not close.
+fn independent_statements(sql: &str) -> Vec<Statement<'_>> {
+    const NESTING: [&str; 14] = [
+        "BEGIN", "END", "IF", "ELSE", "WHILE", "CREATE", "ALTER", "PROC", "PROCEDURE", "FUNCTION", "TRIGGER",
+        "NOQA", "SQLFLUFF", "SQRUFF",
+    ];
+    let nests = sql
+        .split(|c: char| !is_name_char(c))
+        .any(|word| NESTING.iter().any(|nesting| word.eq_ignore_ascii_case(nesting)));
+    if nests {
+        return Vec::new();
+    }
+    let bytes = sql.as_bytes();
+    // Where each statement ends, its line included.
+    let mut ends = Vec::new();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(end) = skip_text(sql, i) {
+            if end > bytes.len() {
+                return Vec::new();
+            }
+            i = end;
+            continue;
+        }
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b';' if depth == 0 => {
+                let rest = sql[i + 1..].trim_start_matches([' ', '\t', '\r']);
+                if rest.starts_with('\n') {
+                    ends.push(bytes.len() - rest.len() + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Vec::new();
+    }
+    ends.push(bytes.len());
+    let mut statements = Vec::new();
+    let mut start = 0;
+    for end in ends {
+        let text = sql[start..end].trim_ascii_start();
+        if !text.is_empty() {
+            let gap = &sql[start..end - text.len()];
+            let blank_lines = if statements.is_empty() { 0 } else { gap.matches('\n').count() };
+            statements.push(Statement { text, blank_lines });
+        }
+        start = end;
+    }
+    statements
+}
+
+/// Lays out one Batch, or a statement of it, in one go.
+fn format_whole(sql: &str, style: Style) -> Result<Formatted, String> {
     // sqruff lexes N'x' as a name and a string, and its spacing rule puts a
     // space between them, which makes N an alias. The strings go through
     // without the prefix and get it back afterwards. 0.44.0 keeps N'x'
@@ -112,50 +213,57 @@ fn string_starts(sql: &str) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        match bytes[i] {
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                i = sql[i..].find('\n').map_or(bytes.len(), |end| i + end);
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let mut depth = 0;
-                while i < bytes.len() {
-                    if bytes[i..].starts_with(b"/*") {
-                        depth += 1;
-                        i += 2;
-                    } else if bytes[i..].starts_with(b"*/") {
-                        depth -= 1;
-                        i += 2;
-                        if depth == 0 {
-                            break;
-                        }
-                    } else {
-                        i += 1;
+        if bytes[i] == b'\'' {
+            starts.push(i);
+        }
+        i = skip_text(sql, i).unwrap_or(i + 1);
+    }
+    starts
+}
+
+/// Where the comment, string or quoted name that starts at byte `i` ends;
+/// past the end of `sql` when it is never closed. `None` when none starts there.
+fn skip_text(sql: &str, mut i: usize) -> Option<usize> {
+    let bytes = sql.as_bytes();
+    match bytes[i] {
+        b'-' if bytes.get(i + 1) == Some(&b'-') => {
+            Some(sql[i..].find('\n').map_or(bytes.len(), |end| i + end))
+        }
+        b'/' if bytes.get(i + 1) == Some(&b'*') => {
+            let mut depth = 0;
+            while i < bytes.len() {
+                if bytes[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        return Some(i);
                     }
+                } else {
+                    i += 1;
                 }
             }
-            quote @ (b'\'' | b'"' | b'[') => {
-                let close = if quote == b'[' { b']' } else { quote };
-                if quote == b'\'' {
-                    starts.push(i);
-                }
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == close {
-                        // A doubled closing character is an escaped one.
-                        if bytes.get(i + 1) == Some(&close) {
-                            i += 2;
-                            continue;
-                        }
-                        break;
+            Some(bytes.len() + 1)
+        }
+        quote @ (b'\'' | b'"' | b'[') => {
+            let close = if quote == b'[' { b']' } else { quote };
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == close {
+                    // A doubled closing character is an escaped one.
+                    if bytes.get(i + 1) != Some(&close) {
+                        return Some(i + 1);
                     }
                     i += 1;
                 }
                 i += 1;
             }
-            _ => i += 1,
+            Some(bytes.len() + 1)
         }
+        _ => None,
     }
-    starts
 }
 
 /// One Linter per style: building one reads the rules, which takes longer
@@ -305,6 +413,58 @@ mod tests {
             serde_json::to_string(&format("select 1")).unwrap(),
             r#"{"text":"SELECT 1\n","unparsedLine":null}"#
         );
+    }
+
+    #[test]
+    fn statements_laid_out_apart_read_as_the_whole_batch_does() {
+        let statements = [
+            "select a.id,b.name from dbo.a a join dbo.b b on a.id=b.id where a.x in (select x from c);",
+            "-- a note\nupdate t set a=1,b=N'x;\ny' where id=2;",
+            "/* block;\n comment */ delete from [odd;name] where x is null;",
+            "with c as (select 1 as a), d as (select a from c) select * from d;",
+            "  insert into t(a,b) values(1,'it''s;'),(2,null);  ",
+            "declare @x int = 1, @y nvarchar(10) = n'z';",
+            "exec dbo.p @a=1, @b='x';",
+            "merge t using s on t.id=s.id when matched then update set a=s.a when not matched then insert (a) values (s.a);",
+            "select case when a=1 then 2 end as c, count(*) over (partition by b order by c) from t; -- after",
+            "select 1 union all select 2 order by 1;",
+            "truncate table dbo.t;",
+            "set nocount on;",
+            "use master;",
+            "drop table if exists #t;",
+            "select 1 // 2 from t;",
+            ";with c as (select 1 as a) select a from c;",
+            "select top (10) * into #x from t cross apply f(t.id) option (recompile);",
+        ];
+        let mut scripts = Vec::new();
+        for (before, gap) in [("", "\n"), ("\n\n", "\n\n"), ("  ", "\r\n\r\n"), ("\n", "\n \n\n\n\n")] {
+            for (i, first) in statements.iter().enumerate() {
+                for step in [1, 4, 7] {
+                    let second = statements[(i + step) % statements.len()];
+                    let third = statements[(i + step * 2) % statements.len()];
+                    scripts.push(format!("{before}{first}{gap}{second}{gap}{third}{gap}"));
+                }
+            }
+        }
+        let split = scripts.iter().filter(|sql| independent_statements(sql).len() > 1).count();
+        assert!(split > 100, "only {split} are laid out apart");
+        scripts.par_iter().for_each(|sql| {
+            assert_eq!(format_batch(sql, STYLE), format_whole(sql, STYLE), "{sql}");
+        });
+    }
+
+    #[test]
+    fn a_batch_with_blocks_or_open_quotes_is_laid_out_whole() {
+        for sql in [
+            "begin\nselect 1;\nselect 2;\nend;\n",
+            "create procedure p as\nselect 1;\nselect 2;\n",
+            "if 1=1\nselect 1;\nselect 2;\n",
+            "select 1; -- noqa\nselect 2;\nselect 3;\n",
+            "select 1;\nselect 'open;\nselect 3;\n",
+            "select 1;\nselect (2;\nselect 3;\n",
+        ] {
+            assert!(independent_statements(sql).is_empty(), "{sql}");
+        }
     }
 
     #[test]

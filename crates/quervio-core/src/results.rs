@@ -18,6 +18,7 @@ use mssql_tds::datatypes::row_writer::RowWriter;
 use mssql_tds::datatypes::sql_json::SqlJson;
 use mssql_tds::datatypes::sql_string::EncodingType;
 use mssql_tds::datatypes::sql_vector::SqlVector;
+use rayon::prelude::*;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -86,6 +87,15 @@ pub struct CellValue {
 const SEGMENT_ROWS: usize = 8192;
 const SEGMENT_TEXT: usize = 256 * 1024 * 1024;
 
+/// Text a thread renders at a time in a copy or an export: enough to be worth
+/// handing out, little enough that the pieces waiting to be written stay small.
+const PIECE_TEXT: usize = 1024 * 1024;
+const PIECE_ROWS: usize = 8192;
+
+/// Rows a search reads one by one before it scans the whole Result Set: the
+/// next match is usually near, and then nothing else needs to be read.
+const FIND_NEARBY_ROWS: usize = 512;
+
 /// Consecutive rows of a Result Set.
 #[derive(Debug, Default)]
 struct Segment {
@@ -132,54 +142,100 @@ impl ResultSet {
         if self.columns.iter().any(|c| is_spreadsheet_formula(&c.name)) {
             return Err(formula_error());
         }
-        for row in 0..self.row_count() {
-            let stored = self.stored(row);
-            for column in 0..self.columns.len() {
-                if self
-                    .cell_text(stored, column)
-                    .is_some_and(is_spreadsheet_formula)
-                {
-                    return Err(formula_error());
-                }
-            }
+        let formula = self.segments.par_iter().any(|segment| {
+            let mut start = 0;
+            segment.ends.iter().any(|&end| {
+                let text = &segment.text[start..end as usize];
+                start = end as usize;
+                is_spreadsheet_formula(text)
+            })
+        });
+        if formula {
+            return Err(formula_error());
         }
-        fn field(out: &mut impl Write, value: Option<&str>, escape: bool) -> io::Result<()> {
-            out.write_all(b"\"")?;
+        fn field(out: &mut String, value: Option<&str>, escape: bool) {
+            out.push('"');
             match value {
-                None => out.write_all(br"\N")?,
+                None => out.push_str(r"\N"),
                 Some(text) => {
                     if escape && text.starts_with('\\') {
-                        out.write_all(br"\")?;
+                        out.push('\\');
                     }
-                    // Copied only when there is a quote to double.
-                    match text.contains('"') {
-                        true => out.write_all(text.replace('"', "\"\"").as_bytes())?,
-                        false => out.write_all(text.as_bytes())?,
+                    let mut parts = text.split('"');
+                    out.push_str(parts.next().unwrap_or_default());
+                    for part in parts {
+                        out.push_str("\"\"");
+                        out.push_str(part);
                     }
                 }
             }
-            out.write_all(b"\"")
+            out.push('"');
         }
         out.write_all(&[0xef, 0xbb, 0xbf])?;
+        let mut header = String::new();
         for (i, column) in self.columns.iter().enumerate() {
             if i > 0 {
-                out.write_all(b",")?;
+                header.push(',');
             }
-            field(out, Some(&column.name), false)?;
+            field(&mut header, Some(&column.name), false);
         }
-        out.write_all(b"\r\n")?;
-        for row in 0..self.row_count() {
-            let stored = self.stored(row);
-            for column in 0..self.columns.len() {
-                if column > 0 {
-                    out.write_all(b",")?;
+        header.push_str("\r\n");
+        out.write_all(header.as_bytes())?;
+        self.render_rows(
+            &[0..self.row_count()],
+            |row, piece| {
+                for column in 0..self.columns.len() {
+                    if column > 0 {
+                        piece.push(',');
+                    }
+                    field(piece, row.text(column), true);
                 }
-                field(out, self.cell_text(stored, column), true)?;
-            }
-            out.write_all(b"\r\n")?;
-        }
-        Ok(())
+                piece.push_str("\r\n");
+            },
+            |piece| out.write_all(piece.as_bytes()),
+        )
     }
+
+    /// Renders displayed rows on every core and hands the pieces to `write`
+    /// in order, a few at a time, so the text of a whole Result Set is never
+    /// held twice by an export.
+    fn render_rows(
+        &self,
+        rows: &[Range<usize>],
+        render: impl Fn(StoredRow, &mut String) + Sync,
+        mut write: impl FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let text: usize = self.segments.iter().map(|segment| segment.text.len()).sum();
+        let row_text = text / self.rows.max(1) + 1;
+        let piece_rows = (PIECE_TEXT / row_text).clamp(1, PIECE_ROWS);
+        let mut pieces = rows.iter().flat_map(|range| {
+            range
+                .clone()
+                .step_by(piece_rows)
+                .map(|start| start..(start + piece_rows).min(range.end))
+        });
+        let at_once = rayon::current_num_threads() * 2;
+        loop {
+            let group: Vec<Range<usize>> = pieces.by_ref().take(at_once).collect();
+            if group.is_empty() {
+                return Ok(());
+            }
+            let rendered: Vec<String> = group
+                .into_par_iter()
+                .map(|range| {
+                    let mut piece = String::with_capacity(range.len() * (row_text + row_text / 4));
+                    for row in range {
+                        render(self.stored_row(self.stored(row)), &mut piece);
+                    }
+                    piece
+                })
+                .collect();
+            for piece in &rendered {
+                write(piece)?;
+            }
+        }
+    }
+
     pub fn new(columns: Vec<ResultColumn>) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         Self {
@@ -238,81 +294,92 @@ impl ResultSet {
             SortDirection::Descending => ordering.reverse(),
         };
         // NULLs go last in both directions, in the Server's order.
-        let mut nulls = Vec::new();
-        let mut values: Vec<(&str, u32)> = Vec::with_capacity(rows);
-        for row in 0..rows {
-            match self.cell_text(row, column) {
-                Some(text) => values.push((text, row as u32)),
-                None => nulls.push(row as u32),
-            }
-        }
+        let nulls: Vec<u32> = (0..rows)
+            .filter(|row| self.is_null(*row, column))
+            .map(|row| row as u32)
+            .collect();
+        let mut values: Vec<(&str, u32)> = (0..rows)
+            .into_par_iter()
+            .filter_map(|row| self.cell_text(row, column).map(|text| (text, row as u32)))
+            .collect();
         // Each value's sort key is worked out once, next to its row, and the
         // rows sorted by it. The row number breaks ties: the Server's order
         // is kept, as a stable sort would, without its extra copying.
         let mut order: Vec<u32> = match kind {
-            ColumnKind::Number if values.iter().all(|(text, _)| Decimal::parse(text).is_some()) => {
-                // Exact: bigint beyond 2^53 and decimal(38, s) would tie as f64.
-                let mut keyed: Vec<(Decimal, u32)> = values
-                    .into_iter()
-                    .map(|(text, row)| (Decimal::parse(text).expect("checked above"), row))
-                    .collect();
-                keyed.sort_unstable_by(|a, b| directed(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
-                keyed.into_iter().map(|(_, row)| row).collect()
-            }
             ColumnKind::Number => {
-                // Numbers compare as numbers; text that does not parse goes after them, by text.
-                let mut keyed: Vec<(Option<f64>, &str, u32)> = values
-                    .into_iter()
-                    .map(|(text, row)| (text.parse::<f64>().ok().filter(|n| !n.is_nan()), text, row))
+                // Exact: bigint beyond 2^53 and decimal(38, s) would tie as f64.
+                let exact: Option<Vec<(Decimal, u32)>> = values
+                    .par_iter()
+                    .map(|&(text, row)| Some((Decimal::parse(text)?, row)))
                     .collect();
-                keyed.sort_unstable_by(|a, b| {
-                    let ordering = match (a.0, b.0) {
-                        (Some(x), Some(y)) => x.total_cmp(&y),
-                        (Some(_), None) => Ordering::Less,
-                        (None, Some(_)) => Ordering::Greater,
-                        (None, None) => a.1.cmp(b.1),
-                    };
-                    directed(ordering).then(a.2.cmp(&b.2))
-                });
-                keyed.into_iter().map(|(_, _, row)| row).collect()
-            }
-            ColumnKind::Date if values.iter().all(|(text, _)| offset_instant(text).is_some()) => {
-                // datetimeoffset shows local time and offset: order by the instant.
-                let mut keyed: Vec<((i64, &str), u32)> = values
-                    .into_iter()
-                    .map(|(text, row)| (offset_instant(text).expect("checked above"), row))
-                    .collect();
-                keyed.sort_unstable_by(|a, b| directed(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
-                keyed.into_iter().map(|(_, row)| row).collect()
+                if let Some(mut keyed) = exact {
+                    keyed.par_sort_unstable_by(|a, b| directed(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+                    keyed.into_par_iter().map(|(_, row)| row).collect()
+                } else {
+                    // Numbers compare as numbers; text that does not parse goes after them, by text.
+                    let mut keyed: Vec<(Option<f64>, &str, u32)> = values
+                        .into_par_iter()
+                        .map(|(text, row)| (text.parse::<f64>().ok().filter(|n| !n.is_nan()), text, row))
+                        .collect();
+                    keyed.par_sort_unstable_by(|a, b| {
+                        let ordering = match (a.0, b.0) {
+                            (Some(x), Some(y)) => x.total_cmp(&y),
+                            (Some(_), None) => Ordering::Less,
+                            (None, Some(_)) => Ordering::Greater,
+                            (None, None) => a.1.cmp(b.1),
+                        };
+                        directed(ordering).then(a.2.cmp(&b.2))
+                    });
+                    keyed.into_par_iter().map(|(_, _, row)| row).collect()
+                }
             }
             ColumnKind::Date | ColumnKind::Binary => {
-                values.sort_unstable_by(|a, b| directed(a.0.cmp(b.0)).then(a.1.cmp(&b.1)));
-                values.into_iter().map(|(_, row)| row).collect()
+                // datetimeoffset shows local time and offset: order by the instant.
+                let instants: Option<Vec<((i64, &str), u32)>> = match kind {
+                    ColumnKind::Date => values
+                        .par_iter()
+                        .map(|&(text, row)| Some((offset_instant(text)?, row)))
+                        .collect(),
+                    _ => None,
+                };
+                if let Some(mut keyed) = instants {
+                    keyed.par_sort_unstable_by(|a, b| directed(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+                    keyed.into_par_iter().map(|(_, row)| row).collect()
+                } else {
+                    values.par_sort_unstable_by(|a, b| directed(a.0.cmp(b.0)).then(a.1.cmp(&b.1)));
+                    values.into_par_iter().map(|(_, row)| row).collect()
+                }
             }
             ColumnKind::Text => {
                 // Case-insensitive. ASCII text is lowercased while comparing,
                 // with nothing copied; other text is folded once (fold_case).
-                let mut keyed: Vec<(Cow<str>, &str, u32)> = values
-                    .into_iter()
+                // The first bytes, already lowercased, settle most comparisons
+                // without reading the text itself.
+                let mut keyed: Vec<(u64, Cow<str>, &str, u32)> = values
+                    .into_par_iter()
                     .map(|(text, row)| {
                         let key = match text.is_ascii() {
                             true => Cow::Borrowed(text),
                             false => fold_case(text),
                         };
-                        (key, text, row)
+                        (sort_prefix(&key), key, text, row)
                     })
                     .collect();
-                keyed.sort_unstable_by(|a, b| {
+                keyed.par_sort_unstable_by(|a, b| {
                     // UTF-8 byte order is code point order, so comparing the
                     // folded bytes is comparing the lowercased characters.
-                    let folded = a
-                        .0
-                        .bytes()
-                        .map(|byte| byte.to_ascii_lowercase())
-                        .cmp(b.0.bytes().map(|byte| byte.to_ascii_lowercase()));
-                    directed(folded.then_with(|| a.1.cmp(b.1))).then(a.2.cmp(&b.2))
+                    let folded = a.0.cmp(&b.0).then_with(|| {
+                        // The same value, as in a column of few: nothing to fold.
+                        if a.2 == b.2 {
+                            return Ordering::Equal;
+                        }
+                        a.1.bytes()
+                            .map(|byte| byte.to_ascii_lowercase())
+                            .cmp(b.1.bytes().map(|byte| byte.to_ascii_lowercase()))
+                    });
+                    directed(folded.then_with(|| a.2.cmp(b.2))).then(a.3.cmp(&b.3))
                 });
-                keyed.into_iter().map(|(_, _, row)| row).collect()
+                keyed.into_par_iter().map(|(_, _, _, row)| row).collect()
             }
         };
         order.extend(nulls);
@@ -401,19 +468,24 @@ impl ResultSet {
         chunk.clear();
     }
 
-    fn cell_text(&self, row: usize, column: usize) -> Option<&str> {
-        let width = self.columns.len();
-        if self.nulls.get(row * width + column) {
-            return None;
-        }
+    fn is_null(&self, row: usize, column: usize) -> bool {
+        self.nulls.get(row * self.columns.len() + column)
+    }
+
+    /// A stored row, its Segment looked up once for all its cells.
+    fn stored_row(&self, row: usize) -> StoredRow<'_> {
         // Segments are in row order; most hold SEGMENT_ROWS rows.
         let segment = &self.segments[self.segments.partition_point(|s| s.first_row <= row) - 1];
-        let index = (row - segment.first_row) * width + column;
-        let start = match index {
-            0 => 0,
-            _ => segment.ends[index - 1] as usize,
-        };
-        Some(&segment.text[start..segment.ends[index] as usize])
+        StoredRow {
+            segment,
+            nulls: &self.nulls,
+            first_cell: row * self.columns.len(),
+            first_end: (row - segment.first_row) * self.columns.len(),
+        }
+    }
+
+    fn cell_text(&self, row: usize, column: usize) -> Option<&str> {
+        self.stored_row(row).text(column)
     }
 
     pub fn cell(&self, row: usize, column: usize) -> Option<CellValue> {
@@ -445,16 +517,59 @@ impl ResultSet {
             .map(|[column, row]| row * width + column);
         let matches = |&index: &usize| {
             let text = self.cell_text(self.stored(index / width), index % width).unwrap_or("NULL");
-            text.contains(needle.as_ref()) || fold_case(text).contains(needle.as_ref())
+            contains_folded(text, &needle)
         };
-        let index = if backwards {
-            let split = anchor.unwrap_or(cells);
-            (0..split).rev().chain((split..cells).rev()).find(matches)
-        } else {
-            let split = anchor.map_or(0, |index| index + 1);
-            (split..cells).chain(0..split).find(matches)
-        }?;
+        let nearby = FIND_NEARBY_ROWS * width;
+        let split = match backwards {
+            true => anchor.unwrap_or(cells),
+            false => anchor.map_or(0, |index| index + 1),
+        };
+        let found = match backwards {
+            true => (split.saturating_sub(nearby)..split).rev().find(matches),
+            false => (split..cells.min(split + nearby)).find(matches),
+        };
+        let index = match found {
+            Some(index) => index,
+            None => {
+                // Which rows match, whatever their order; then the first of
+                // them from here on in the order shown.
+                let rows = self.matching_rows(&needle);
+                let in_matching_row = |cells: Range<usize>| {
+                    (cells.start / width..cells.end.div_ceil(width))
+                        .filter(|&row| rows.get(self.stored(row)))
+                        .map(move |row| (row * width).max(cells.start)..((row + 1) * width).min(cells.end))
+                };
+                if backwards {
+                    let last = |cells| in_matching_row(cells).rev().find_map(|mut row| row.rfind(matches));
+                    last(0..split).or_else(|| last(split..cells))
+                } else {
+                    let first = |cells| in_matching_row(cells).find_map(|mut row| row.find(matches));
+                    first(split..cells).or_else(|| first(0..split))
+                }?
+            }
+        };
         Some([index % width, index / width])
+    }
+
+    /// The stored rows with a cell that contains `needle`, already folded.
+    fn matching_rows(&self, needle: &str) -> BitSet {
+        let width = self.columns.len();
+        let in_null = "null".contains(needle);
+        let found: Vec<Vec<usize>> = self
+            .segments
+            .par_iter()
+            .map(|segment| segment.matching_rows(width, needle))
+            .collect();
+        let mut rows = BitSet::default();
+        for row in found.into_iter().flatten() {
+            rows.set(row);
+        }
+        if in_null {
+            for cell in self.nulls.iter() {
+                rows.set(cell / width);
+            }
+        }
+        rows
     }
 
     /// Rows `start..start + count` in the binary form the grid decodes
@@ -468,9 +583,9 @@ impl ResultSet {
         out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
         out.extend_from_slice(&(width as u32).to_le_bytes());
         for row in rows {
-            let row = self.stored(row);
+            let row = self.stored_row(self.stored(row));
             for column in 0..width {
-                match self.cell_text(row, column) {
+                match row.text(column) {
                     None => {
                         out.push(1);
                         out.extend_from_slice(&0u32.to_le_bytes());
@@ -557,10 +672,6 @@ impl ResultSelection<'_> {
         self.columns.iter().map(|range| range.len()).sum()
     }
 
-    fn rows(&self) -> impl Iterator<Item = usize> + '_ {
-        self.rows.iter().flat_map(|range| range.clone())
-    }
-
     fn columns(&self) -> impl Iterator<Item = usize> + '_ {
         self.columns.iter().flat_map(|range| range.clone())
     }
@@ -578,16 +689,24 @@ impl ResultSelection<'_> {
             out.push_str(&names.join("\t"));
             out.push_str("\r\n");
         }
-        for row in self.rows() {
-            let row = self.set.stored(row);
-            for (i, column) in self.columns().enumerate() {
-                if i > 0 {
-                    out.push('\t');
-                }
-                out.push_str(self.set.cell_text(row, column).unwrap_or("NULL"));
-            }
-            out.push_str("\r\n");
-        }
+        self.set
+            .render_rows(
+                &self.rows,
+                |row, piece| {
+                    for (i, column) in self.columns().enumerate() {
+                        if i > 0 {
+                            piece.push('\t');
+                        }
+                        piece.push_str(row.text(column).unwrap_or("NULL"));
+                    }
+                    piece.push_str("\r\n");
+                },
+                |piece| {
+                    out.push_str(piece);
+                    Ok(())
+                },
+            )
+            .expect("writing to memory cannot fail");
         out
     }
 
@@ -608,18 +727,22 @@ impl ResultSelection<'_> {
         });
         writeln!(out, "| {} |", names.collect::<Vec<_>>().join(" | "))?;
         writeln!(out, "|{}", "---|".repeat(self.column_count()))?;
-        for row in self.rows() {
-            let row = self.set.stored(row);
-            let cells: Vec<_> = self
-                .columns()
-                .map(|column| {
-                    self.set.cell_text(row, column)
-                        .map_or_else(|| "NULL".to_string(), markdown_cell)
-                })
-                .collect();
-            writeln!(out, "| {} |", cells.join(" | "))?;
-        }
-        Ok(())
+        self.set.render_rows(
+            &self.rows,
+            |row, piece| {
+                piece.push('|');
+                for column in self.columns() {
+                    piece.push(' ');
+                    match row.text(column) {
+                        Some(text) => push_markdown_cell(text, piece),
+                        None => piece.push_str("NULL"),
+                    }
+                    piece.push_str(" |");
+                }
+                piece.push('\n');
+            },
+            |piece| out.write_all(piece.as_bytes()),
+        )
     }
 
     pub fn markdown(&self) -> String {
@@ -633,6 +756,10 @@ impl ResultSelection<'_> {
 // Quoting a CSV field does not stop spreadsheet formula interpretation. Reject
 // ambiguous text rather than silently changing values used in data round trips.
 fn is_spreadsheet_formula(text: &str) -> bool {
+    // Most cells start with a letter or a digit.
+    if text.as_bytes().first().is_none_or(u8::is_ascii_alphanumeric) {
+        return false;
+    }
     let text = text.trim_start_matches(|c: char| {
         c.is_whitespace() || c.is_control() || matches!(c, '\u{feff}' | '\u{200b}')
     });
@@ -645,6 +772,119 @@ fn is_spreadsheet_formula(text: &str) -> bool {
         return false;
     }
     text.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+}
+
+/// One stored row, for reading its cells.
+#[derive(Clone, Copy)]
+struct StoredRow<'a> {
+    segment: &'a Segment,
+    nulls: &'a BitSet,
+    /// Its first cell in the whole set, for `nulls`.
+    first_cell: usize,
+    /// Its first cell in the Segment's `ends`.
+    first_end: usize,
+}
+
+impl<'a> StoredRow<'a> {
+    fn text(&self, column: usize) -> Option<&'a str> {
+        if self.nulls.get(self.first_cell + column) {
+            return None;
+        }
+        Some(self.segment.cell(self.first_end + column))
+    }
+}
+
+impl Segment {
+    fn cell(&self, index: usize) -> &str {
+        &self.text[self.start(index)..self.ends[index] as usize]
+    }
+
+    fn start(&self, index: usize) -> usize {
+        match index {
+            0 => 0,
+            _ => self.ends[index - 1] as usize,
+        }
+    }
+
+    /// The stored rows here, by number in the whole set, with a cell whose
+    /// text contains `needle`, already folded. NULL cells are not looked at.
+    fn matching_rows(&self, width: usize, needle: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+        // Only these two other characters lowercase to ASCII ones (to `k` and
+        // `i` with a dot), so an ASCII needle is otherwise found by its bytes.
+        let bytes_suffice = needle.is_ascii()
+            && !(needle.contains('k') && memchr::memmem::find(self.text.as_bytes(), "\u{212a}".as_bytes()).is_some())
+            && !(needle.contains('i') && memchr::memmem::find(self.text.as_bytes(), "\u{130}".as_bytes()).is_some());
+        if !bytes_suffice {
+            for row in 0..self.rows {
+                let mut cells = row * width..(row + 1) * width;
+                if cells.any(|index| contains_folded(self.cell(index), needle)) {
+                    found.push(self.first_row + row);
+                }
+            }
+            return found;
+        }
+        // The buffer holds every cell back to back: search it whole, and see
+        // which cell a match is in only when there is one.
+        let text = self.text.as_bytes();
+        let mut from = 0;
+        while let Some(at) = find_ignore_ascii_case(text, needle.as_bytes(), from) {
+            let cell = self.ends.partition_point(|&end| end as usize <= at);
+            // A match across two cells is none.
+            if at + needle.len() > self.ends[cell] as usize {
+                from = at + 1;
+                continue;
+            }
+            let row = cell / width;
+            found.push(self.first_row + row);
+            from = self.ends[(row + 1) * width - 1] as usize;
+        }
+        found
+    }
+}
+
+/// The first place at or after `from` where `text` has `needle`, which is
+/// lowercase ASCII, in any case.
+fn find_ignore_ascii_case(text: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    // Look for the needle's least common byte, so few places need a check.
+    let rarity = |byte: u8| COMMON_BYTES.iter().position(|&common| common == byte).unwrap_or(COMMON_BYTES.len());
+    let (offset, &rare) = needle.iter().enumerate().max_by_key(|(_, byte)| rarity(**byte))?;
+    let last = text.len().checked_sub(needle.len())?;
+    // Where the rare byte of a match can be.
+    let end = last + offset + 1;
+    let mut at = from + offset;
+    while at < end {
+        at += memchr::memchr2(rare, rare.to_ascii_uppercase(), &text[at..end])?;
+        let start = at - offset;
+        if text[start..start + needle.len()].eq_ignore_ascii_case(needle) {
+            return Some(start);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The bytes most frequent in results, most frequent first.
+const COMMON_BYTES: &[u8] = b" 0123456789eaoinrtslcdum.-:p";
+
+/// Whether `text` contains `needle`, which is already folded, in any case.
+fn contains_folded(text: &str, needle: &str) -> bool {
+    match (text.is_ascii(), needle.is_ascii()) {
+        (true, true) => find_ignore_ascii_case(text.as_bytes(), needle.as_bytes(), 0).is_some(),
+        // Lowercasing ASCII text gives ASCII text.
+        (true, false) => false,
+        (false, _) => text.contains(needle) || fold_case(text).contains(needle),
+    }
+}
+
+/// The first eight bytes of a folded text as a number that compares as they
+/// do; shorter text is filled with zeros, which no byte comes before.
+fn sort_prefix(folded: &str) -> u64 {
+    let mut prefix = [0; 8];
+    for (to, from) in prefix.iter_mut().zip(folded.bytes()) {
+        *to = from.to_ascii_lowercase();
+    }
+    u64::from_be_bytes(prefix)
 }
 
 /// The text a sort compares, case-insensitive like the default SQL Server
@@ -959,6 +1199,16 @@ impl RowWriter for RowChunk {
 
 fn markdown_cell(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    push_markdown_cell(text, &mut out);
+    out
+}
+
+fn push_markdown_cell(text: &str, out: &mut String) {
+    // Most cells have nothing to escape.
+    if !text.bytes().any(|byte| matches!(byte, b'|' | b'\\' | b'\r' | b'\n')) {
+        out.push_str(text);
+        return;
+    }
     let mut backslashes = 0usize;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -994,7 +1244,6 @@ fn markdown_cell(text: &str) -> String {
     for _ in 0..backslashes {
         out.push('\\');
     }
-    out
 }
 
 #[derive(Debug, Default)]
@@ -1007,6 +1256,18 @@ impl BitSet {
             self.0.resize(word + 1, 0);
         }
         self.0[word] |= 1 << (index % 64);
+    }
+
+    /// The indexes set, in order.
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().enumerate().flat_map(|(at, &word)| {
+            let mut left = word;
+            std::iter::from_fn(move || {
+                let bit = left.trailing_zeros() as usize;
+                left &= left.checked_sub(1)?;
+                Some(at * 64 + bit)
+            })
+        })
     }
 
     fn get(&self, index: usize) -> bool {
@@ -1044,6 +1305,136 @@ mod tests {
             set.push_row(&[ColumnValues::Int(id), name], 100);
         }
         set
+    }
+
+    /// Rows over several Segments with the texts that are easy to get wrong:
+    /// NULL, empty, quotes, letters whose lowercase is another length or ASCII.
+    fn awkward(rows: usize) -> ResultSet {
+        const TEXTS: [&str; 20] = [
+            "", "null", "NULL", "Rossi", "ROSSI", "rossi", "Forlì", "FORLÌ", "\u{212a}elvin", "\u{130}zmir",
+            "Straße", "ΣΑΣ", "a|b\\|c\\", "one\r\ntwo\nthree\r", "say \"hi\"", "\\N", "customer 0001",
+            "Customer 0002", "日本語", "x\0y",
+        ];
+        let kinds = [ColumnKind::Number, ColumnKind::Text, ColumnKind::Text, ColumnKind::Date];
+        let mut set = ResultSet::new(
+            kinds.iter().map(|&kind| ResultColumn { name: "Col|umn".into(), kind }).collect(),
+        );
+        let text = |value: &str| ColumnValues::String(SqlString::from_utf8_string(value.into()));
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for row in 0..rows {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let pick = |shift: u32| TEXTS[(seed >> shift) as usize % TEXTS.len()];
+            let null = |shift: u32, value| if (seed >> shift).is_multiple_of(9) { ColumnValues::Null } else { value };
+            set.push_row(
+                &[
+                    null(3, ColumnValues::Int((seed % 500) as i32 - 250)),
+                    null(11, text(pick(17))),
+                    text(&format!("{} {}", pick(29), row % 700)),
+                    null(23, text(&format!("2024-{:02}-{:02}", seed % 12 + 1, seed % 28 + 1))),
+                ],
+                1000,
+            );
+        }
+        // One cell only, far from both ends.
+        if rows > 10_000 {
+            set.push_row(&[ColumnValues::Null, text("a Needle once"), text(""), ColumnValues::Null], 1000);
+            for _ in 0..3000 {
+                set.push_row(&[ColumnValues::Int(1), text("nee"), text("dle"), ColumnValues::Null], 1000);
+            }
+        }
+        set
+    }
+
+    #[test]
+    fn finds_the_same_cell_as_reading_every_one_in_order() {
+        let mut set = awkward(20_000);
+        let last = set.row_count() - 1;
+        for by in [None, Some((1, SortDirection::Descending))] {
+            set.sort(by);
+            for query in [
+                "needle", "NEEDLE", "nul", "NULL", "k", "kelvin", "\u{212a}", "i", "izmir", "\u{130}z", "i\u{307}", "forlì",
+                "LÌ", "ß", "σας", "σασ", "日本", "\"", "\0", "customer 0002 69", "-250", "neednee", "absent",
+            ] {
+                let width = set.columns.len();
+                let folded = fold_case(query);
+                let hits: Vec<usize> = (0..set.rows * width)
+                    .filter(|index| {
+                        let text = set.cell_text(set.stored(index / width), index % width).unwrap_or("NULL");
+                        text.contains(folded.as_ref()) || fold_case(text).contains(folded.as_ref())
+                    })
+                    .collect();
+                for after in [None, Some([0, 0]), Some([1, 5000]), Some([3, 12_345]), Some([2, last]), Some([3, last])] {
+                    let at = after.map(|[column, row]| row * width + column);
+                    let next = hits.iter().find(|&&hit| at.is_none_or(|at| hit > at)).or(hits.first());
+                    let previous = hits.iter().rfind(|&&hit| at.is_none_or(|at| hit < at)).or(hits.last());
+                    for (backwards, expected) in [(false, next), (true, previous)] {
+                        assert_eq!(
+                            set.find_cell(query, after, backwards),
+                            expected.map(|hit| [hit % width, hit / width]),
+                            "{query:?} after {after:?}, backwards: {backwards}, sorted: {by:?}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_two_other_characters_lowercase_to_ascii() {
+        let found: Vec<char> = ('\u{80}'..=char::MAX).filter(|c| c.to_lowercase().any(|l| l.is_ascii())).collect();
+        assert_eq!(found, ['\u{130}', '\u{212a}']);
+    }
+
+    #[test]
+    fn sorts_as_a_stable_sort_of_the_folded_text() {
+        let mut set = awkward(20_000);
+        for column in 1..4 {
+            for direction in [SortDirection::Ascending, SortDirection::Descending] {
+                let mut expected: Vec<usize> = (0..set.row_count()).collect();
+                expected.sort_by(|&a, &b| match (set.cell_text(a, column), set.cell_text(b, column)) {
+                    (Some(a), Some(b)) => {
+                        let ordering = fold_case(a).cmp(&fold_case(b)).then_with(|| a.cmp(b));
+                        if direction == SortDirection::Ascending { ordering } else { ordering.reverse() }
+                    }
+                    (a, b) => a.is_none().cmp(&b.is_none()),
+                });
+                set.sort(Some((column, direction)));
+                let shown: Vec<usize> = (0..set.row_count()).map(|row| set.stored(row)).collect();
+                assert!(shown == expected, "column {column}, {direction:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn copies_and_exports_every_row_once_and_in_order() {
+        let mut set = awkward(20_000);
+        set.sort(Some((2, SortDirection::Ascending)));
+        let cells = |row: usize, null: &str, change: fn(&str) -> String| -> Vec<String> {
+            (0..4).map(|column| set.cell_text(set.stored(row), column).map_or(null.into(), change)).collect()
+        };
+        let ranges = [0..3, 9_000..21_500, usize::MAX - 1..usize::MAX];
+        let rows = || (0..3).chain(9_000..21_500);
+
+        let text: String = rows().map(|row| cells(row, "NULL", str::to_string).join("\t") + "\r\n").collect();
+        assert!(set.selection(&ranges, &[0..9]).copy_text(false) == text);
+
+        let markdown: String = rows().map(|row| format!("| {} |\n", cells(row, "NULL", markdown_cell).join(" | "))).collect();
+        let copied = set.selection(&ranges, &[0..9]).markdown();
+        assert!(copied.splitn(3, '\n').nth(2) == Some(&markdown));
+
+        let mut out = Vec::new();
+        set.write_csv(&mut out).unwrap();
+        let quote = |text: &str| {
+            let escape = if text.starts_with('\\') { "\\" } else { "" };
+            format!("\"{escape}{}\"", text.replace('"', "\"\""))
+        };
+        let csv: String = (0..set.row_count())
+            .map(|row| cells(row, "\"\\N\"", quote).join(",") + "\r\n")
+            .collect();
+        let header = "\u{feff}\"Col|umn\",\"Col|umn\",\"Col|umn\",\"Col|umn\"\r\n";
+        assert!(String::from_utf8(out).unwrap() == format!("{header}{csv}"));
     }
 
     #[test]

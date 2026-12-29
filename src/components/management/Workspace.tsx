@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { isLinux } from "@/lib/platform";
 import { QueryWorkspace } from "@/components/QueryWorkspace";
@@ -26,6 +26,7 @@ import {
   type Feature,
   type ServerCapabilities,
 } from "@/lib/management-api";
+import { loadable } from "@/lib/loadable";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Search, Wrench, X } from "lucide-react";
 import {
@@ -48,53 +49,24 @@ const TOOL_GROUPS: readonly (readonly [string, readonly ToolKind[]])[] = [
   ["Quervio", ["templates", "components"]],
 ];
 
+const LOADING_TOOL = <Notice>Loading tool…</Notice>;
 const Diagnostics = {
-  activity: lazy(() =>
-    import("./Diagnostics").then((m) => ({ default: m.ActivityMonitor })),
-  ),
-  queryStore: lazy(() =>
-    import("./Diagnostics").then((m) => ({ default: m.QueryStore })),
-  ),
-  events: lazy(() =>
-    import("./Diagnostics").then((m) => ({ default: m.ExtendedEvents })),
-  ),
+  activity: loadable(() => import("./Diagnostics").then((m) => m.ActivityMonitor), LOADING_TOOL),
+  queryStore: loadable(() => import("./Diagnostics").then((m) => m.QueryStore), LOADING_TOOL),
+  events: loadable(() => import("./Diagnostics").then((m) => m.ExtendedEvents), LOADING_TOOL),
 };
-const Table = lazy(() =>
-  import("./Designers").then((m) => ({ default: m.TableDesigner })),
-);
-const View = lazy(() =>
-  import("./Designers").then((m) => ({ default: m.ViewDesigner })),
-);
-const Diagram = lazy(() =>
-  import("./Designers").then((m) => ({ default: m.RelationshipDiagram })),
-);
-const Properties = lazy(() =>
-  import("./Designers").then((m) => ({ default: m.ObjectProperties })),
-);
-const Backup = lazy(() =>
-  import("./Administration").then((m) => ({ default: m.BackupRestore })),
-);
-const Agent = lazy(() =>
-  import("./Administration").then((m) => ({ default: m.Agent })),
-);
-const Maintenance = lazy(() =>
-  import("./Administration").then((m) => ({ default: m.Maintenance })),
-);
-const Transfer = lazy(() =>
-  import("./Transfer").then((m) => ({ default: m.Transfer })),
-);
-const Security = lazy(() =>
-  import("./Security").then((m) => ({ default: m.Security })),
-);
-const Encryption = lazy(() =>
-  import("./Security").then((m) => ({ default: m.Encryption })),
-);
-const MicrosoftQuery = lazy(() =>
-  import("./Security").then((m) => ({ default: m.MicrosoftQuery })),
-);
-const Templates = lazy(() =>
-  import("./Templates").then((m) => ({ default: m.Templates })),
-);
+const Table = loadable(() => import("./Designers").then((m) => m.TableDesigner), LOADING_TOOL);
+const View = loadable(() => import("./Designers").then((m) => m.ViewDesigner), LOADING_TOOL);
+const Diagram = loadable(() => import("./Designers").then((m) => m.RelationshipDiagram), LOADING_TOOL);
+const Properties = loadable(() => import("./Designers").then((m) => m.ObjectProperties), LOADING_TOOL);
+const Backup = loadable(() => import("./Administration").then((m) => m.BackupRestore), LOADING_TOOL);
+const Agent = loadable(() => import("./Administration").then((m) => m.Agent), LOADING_TOOL);
+const Maintenance = loadable(() => import("./Administration").then((m) => m.Maintenance), LOADING_TOOL);
+const Transfer = loadable(() => import("./Transfer").then((m) => m.Transfer), LOADING_TOOL);
+const Security = loadable(() => import("./Security").then((m) => m.Security), LOADING_TOOL);
+const Encryption = loadable(() => import("./Security").then((m) => m.Encryption), LOADING_TOOL);
+const MicrosoftQuery = loadable(() => import("./Security").then((m) => m.MicrosoftQuery), LOADING_TOOL);
+const Templates = loadable(() => import("./Templates").then((m) => m.Templates), LOADING_TOOL);
 
 // Why a tool cannot run, in words rather than the capability's state.
 const FEATURE_STATE: Record<Exclude<Feature["state"], "available">, string> = {
@@ -404,14 +376,12 @@ const ToolFrame = memo(function ToolFrame({ tab, active = true }: { tab: ToolTab
           unavailable.state === "unsupported" &&
           tab.kind !== "backup"
         ) && (
-          <Suspense fallback={<Notice>Loading tool…</Notice>}>
-            <div
-              key={`${connectionId}:${database}`}
-              className="flex min-h-0 flex-1 flex-col overflow-auto"
-            >
-              {content()}
-            </div>
-          </Suspense>
+          <div
+            key={`${connectionId}:${database}`}
+            className="flex min-h-0 flex-1 flex-col overflow-auto"
+          >
+            {content()}
+          </div>
         )}
       {!local && !capabilities && !error && (
         <Notice>Reading server capabilities…</Notice>
