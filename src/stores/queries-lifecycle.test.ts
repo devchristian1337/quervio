@@ -2,6 +2,7 @@
 // it executes, switching database before Execute, losing its Session. The
 // states and transitions are in docs/state-machines.md.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SavedConnection } from "@/lib/api";
 import type { ExecutionEvent } from "@/lib/execution";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -220,5 +221,54 @@ describe("the catalog after a script that changes objects", () => {
     });
     await useQueries.getState().execute(id, { text: "CREATE TABLE dbo.t (x int);\nGO\nSELECT 1/0;", baseLine: 0 });
     expect(metadataRevision()).toBeGreaterThan(before);
+  });
+});
+
+describe("reconnecting a disconnected tab", () => {
+  const connection: SavedConnection = {
+    id: "c1", name: "Dev", group: null, server: "dev1", authentication: { kind: "windows" }, defaultDatabase: null,
+    environment: "development", encrypt: "mandatory", trustServerCertificate: false,
+  };
+
+  it("opens one new Session on the tab, in its database, and never runs its SQL", async () => {
+    const id = await openTab();
+    useConnections.setState({ connections: [{ ...connection, environment: "production" }] });
+    patchTab(id, { status: "disconnected", error: "lost", database: "DB_B", environment: "development", messages: [{ text: "kept", isError: false }] });
+    vi.mocked(api.openQuery).mockClear().mockResolvedValueOnce({ serverName: "dev1", version: "16.0", database: "DB_B" });
+    await Promise.all([useQueries.getState().reconnect(id), useQueries.getState().reconnect(id)]);
+    expect(api.openQuery).toHaveBeenCalledExactlyOnceWith(id, "c1", "DB_B");
+    // The guard follows the connection the new Session was opened with.
+    expect(tab(id)).toMatchObject({ status: "ready", error: null, database: "DB_B", sessionRevision: 1,
+      environment: "production", messages: [{ text: "kept", isError: false }] });
+    expect(api.executeQuery).not.toHaveBeenCalled();
+    await useQueries.getState().reconnect(id);
+    expect(api.openQuery).toHaveBeenCalledOnce();
+  });
+
+  it("goes back to the Saved Connection after a :connect, and can be tried again", async () => {
+    const id = await openTab();
+    patchTab(id, { status: "disconnected", database: "OnlyOnTheOtherServer", metadataAvailable: false });
+    vi.mocked(api.openQuery).mockClear().mockRejectedValueOnce("unreachable");
+    await useQueries.getState().reconnect(id);
+    expect(tab(id)).toMatchObject({ status: "disconnected", error: "unreachable" });
+    await useQueries.getState().reconnect(id);
+    expect(api.openQuery).toHaveBeenNthCalledWith(2, id, "c1", null);
+    expect(tab(id)).toMatchObject({ status: "ready", database: "DB_A" });
+    expect(tab(id).metadataAvailable).toBeUndefined();
+  });
+
+  it("closes a Session that opens after its tab was closed", async () => {
+    const id = await openTab();
+    patchTab(id, { status: "disconnected" });
+    let finish!: () => void;
+    vi.mocked(api.openQuery).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ serverName: "dev1", version: "16.0", database: "DB_A" });
+    }));
+    const reconnecting = useQueries.getState().reconnect(id);
+    await useQueries.getState().close(id);
+    finish();
+    await reconnecting;
+    expect(api.closeQuery).toHaveBeenCalledTimes(2);
+    expect(useQueries.getState().tabs).toEqual([]);
   });
 });

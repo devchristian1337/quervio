@@ -7,7 +7,7 @@ import {
 import { ObjectExplorer } from "@/components/ObjectExplorer";
 import { Workspace } from "@/components/management/Workspace";
 import { SqlcmdConfirmation } from "@/components/management/SqlcmdConfirmation";
-import { Toaster } from "@/components/ui/basic-toast";
+import { toast, Toaster } from "@/components/ui/basic-toast";
 import { SafetyDialogs } from "@/components/SafetyDialogs";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { SsmsImportDialog } from "@/components/SsmsImportDialog";
@@ -19,7 +19,7 @@ import { useUpdateCheck } from "@/stores/updates";
 import { applyTheme } from "@/lib/themes";
 import { useTheme } from "@/lib/use-theme";
 import { applyWindowTheme } from "@/lib/window-theme";
-import { useSettings } from "@/stores/settings";
+import { settingsLoadFailed, useSettings } from "@/stores/settings";
 import { FirstLaunchTour } from "@/components/FirstLaunchTour";
 
 // The chosen theme, or Light/Dark following Windows.
@@ -87,6 +87,17 @@ function useShowWindow() {
   }, []);
 }
 
+// Settings load before the first render, when no notification can show yet.
+function useSettingsWarning() {
+  useEffect(() => {
+    if (!settingsLoadFailed()) return;
+    const timer = setTimeout(() => toast.warning("Your settings could not be read", {
+      description: "Quervio is using the defaults. The first change you make keeps the old file as settings.json.bak.",
+    }), 0);
+    return () => clearTimeout(timer);
+  }, []);
+}
+
 // Reopens last run's Query Tabs once the Saved Connections are known.
 function useRestoreTabs() {
   const loaded = useConnections((s) => s.loaded);
@@ -100,6 +111,7 @@ export default function App() {
   useNoBrowserMenu();
   useCloseGuard();
   useShowWindow();
+  useSettingsWarning();
   useRestoreTabs();
   useUpdateCheck();
 

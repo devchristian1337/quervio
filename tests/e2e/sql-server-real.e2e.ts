@@ -350,6 +350,9 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
         assert.match(ended.sessionClosed ?? "", /was lost/);
       }
       await assert.rejects(executeIn(tabId, "SELECT 1;"), /not connected/);
+      // Reconnecting gives the same tab a Session of its own again.
+      await invokeTauri("query_open", { tabId, connectionId: testConnId, database: testDbName });
+      assert.match(await executeIn(tabId, "SELECT @@TRANCOUNT;"), /"outcome":"succeeded".*"openTransactions":0/);
       await invokeTauri("query_close", { tabId });
     }
   });

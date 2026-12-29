@@ -394,8 +394,21 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
     [set.columns, widths, minimumWidths, sort, sortedTint, p.fg],
   );
 
+  /** The rows on screen are the last Execution's and Rust has already moved on: read none until the new ones show. */
+  const outputReplaced = useCallback(() => {
+    const tab = useQueries.getState().tabs.find((t) => t.id === tabId);
+    return !tab || tab.runId !== runId || tab.outputReplaced === true;
+  }, [tabId, runId]);
+  const waitForOutput = useCallback(() => {
+    if (!outputReplaced()) return false;
+    toast.info("A new execution is replacing these results");
+    return true;
+  }, [outputReplaced]);
+
   const fetchBlock = useCallback(
     async (block: number) => {
+      // Showing the new output resets the grid, which then asks again.
+      if (outputReplaced()) return;
       // A run or sort that starts meanwhile replaces both: the rows are then stale.
       const target = blocks.current;
       const inFlight = pending.current;
@@ -423,7 +436,7 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
         inFlight.delete(block);
       }
     },
-    [tabId, set.index, set.columns, set.kinds, base.cellHorizontalPadding, measure],
+    [tabId, set.index, set.columns, set.kinds, base.cellHorizontalPadding, measure, outputReplaced],
   );
 
   const getCellContent = useCallback(
@@ -458,8 +471,7 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
   async function applySort(next: ResultSort) {
     try {
       await requestSort(tabId, runId, set.index, next, async () => {
-        const tab = useQueries.getState().tabs.find((t) => t.id === tabId);
-        if (tab?.runId !== runId) return false;
+        if (outputReplaced()) return false;
         await api.resultSort(tabId, set.index, next?.column ?? null, next?.direction ?? "ascending");
         return true;
       });
@@ -470,11 +482,8 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
   }
 
   async function sortBy(column: number) {
-    const tab = useQueries.getState().tabs.find((t) => t.id === tabId);
-    // Until a new Execution shows its output, this grid is the last one's:
-    // Rust already has the new rows, and would sort those.
-    const replaced = tab?.status === "executing" && !tab.longRunning;
-    if (!set.done || replaced) {
+    if (waitForOutput()) return;
+    if (!set.done) {
       toast.info("Wait for the query to finish to sort");
       return;
     }
@@ -566,7 +575,9 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
       setWidths((w) => ({ ...w, [index]: Math.max(width, MIN_COLUMN_WIDTH) })),
     [],
   );
-  const onCellActivated = useCallback(([column, row]: Item) => setViewer({ row, column }), []);
+  const onCellActivated = useCallback(([column, row]: Item) => {
+    if (!waitForOutput()) setViewer({ row, column });
+  }, [waitForOutput]);
   // Glide draws each separator at the top of a row, even beyond the result set.
   const getRowThemeOverride = useCallback(
     (row: number) => (row > set.rows ? EMPTY_ROW_THEME : undefined),
@@ -581,6 +592,7 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
     block.columns.length === 1 && block.columns[0][0] === 0 && block.columns[0][1] === set.columns.length;
 
   async function copy(format: CopyFormat, range = block ?? all) {
+    if (waitForOutput()) return;
     try {
       const copied = await api.resultCopy(
         tabId,
@@ -602,7 +614,8 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
       defaultPath: `result-${set.index + 1}.md`,
       filters: [{ name: "Markdown", extensions: ["md"] }],
     });
-    if (!path) return;
+    // Asked again after the dialog: another Execution may have finished meanwhile.
+    if (!path || waitForOutput()) return;
     try {
       await api.resultExportMarkdown(tabId, set.index, path);
       toast.success(`Saved ${plural(set.rows, "row")} as Markdown`, { description: path });
@@ -613,7 +626,7 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
 
   async function exportFile(format: "csv" | "xlsx") {
     const path=await save({defaultPath:`result-${set.index+1}.${format}`,filters:[{name:format==="csv"?"CSV":"Excel",extensions:[format]}]});
-    if(!path)return;
+    if(!path||waitForOutput())return;
     try {await api.resultExportFile(tabId,set.index,path,format);toast.success(`Saved ${plural(set.rows,"row")} as ${format.toUpperCase()}`,{description:path});}
     catch(error){toast.error("Export failed",{description:errorMessage(error)});}
   }
@@ -643,7 +656,7 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
   }
 
   async function find(backwards: boolean) {
-    if (!canFind || finding) return;
+    if (!canFind || finding || waitForOutput()) return;
     const revision = ++findRevision.current;
     setFinding(true);
     try {

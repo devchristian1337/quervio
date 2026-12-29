@@ -23,6 +23,7 @@ const {
   flushSettings,
   loadSettings,
   normalizeSettings,
+  settingsLoadFailed,
   useSettings,
 } = await import("@/stores/settings");
 
@@ -82,5 +83,18 @@ describe("settings normalization and flushing", () => {
     // Advancing past the old 300 ms debounce must not write a second time.
     vi.advanceTimersByTime(500);
     expect(mocks.settingsSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("settings that cannot be read", () => {
+  it("leave the defaults and say so, until a load succeeds", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.settingsLoad.mockRejectedValueOnce("Settings must be a valid JSON object.");
+    await loadSettings();
+    expect(settingsLoadFailed()).toBe(true);
+    expect(useSettings.getState().settings).toEqual(DEFAULT_SETTINGS);
+    mocks.settingsLoad.mockResolvedValueOnce(null);
+    await loadSettings();
+    expect(settingsLoadFailed()).toBe(false);
   });
 });

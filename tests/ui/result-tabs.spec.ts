@@ -154,3 +154,57 @@ test("a sort that finishes while another tab is shown is on the grid that comes 
   await finishSort(page, 0);
   await expect(page.getByText("Sorted by", { exact: false })).toContainText("Id↑");
 });
+
+test("the last results are not read or copied once a new execution has replaced them", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  await execute(page, "SELECT 1;");
+  const grid = page.getByTestId("data-grid-canvas");
+  await expect(grid).toBeVisible();
+  // Just started: the old grid is still on screen, Rust keeps the new rows.
+  await page.evaluate(async (path) => {
+    const w = window as unknown as IpcWindow;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.rowReads = [];
+    w.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (/^result_/.test(command)) w.rowReads.push(command);
+      return invoke(command, args);
+    };
+    const { useQueries } = await import(/* @vite-ignore */ path);
+    useQueries.setState((s: { tabs: object[] }) => ({ tabs: s.tabs.map((t) => ({ ...t, status: "executing", outputReplaced: true })) }));
+  }, queries);
+  const reads = () => page.evaluate(() => (window as unknown as IpcWindow).rowReads);
+  await grid.click({ position: { x: 100, y: 60 }, force: true });
+  await page.keyboard.press("Control+c");
+  await grid.click(ID_ARROW);
+  await grid.hover({ force: true });
+  await page.mouse.wheel(0, 20_000);
+  await expect(page.getByText("A new execution is replacing these results", { exact: true }).first()).toBeVisible();
+  expect(await reads()).toEqual([]);
+
+  // Once it shows, the same grid reads the new rows.
+  await page.evaluate(async (path) => {
+    const { useQueries } = await import(/* @vite-ignore */ path);
+    useQueries.setState((s: { tabs: { runId: number }[] }) => ({
+      tabs: s.tabs.map((t) => ({ ...t, status: "ready", outputReplaced: false, runId: t.runId + 1 })),
+    }));
+  }, queries);
+  await expect.poll(reads).toContain("result_rows");
+});
+
+test("a disconnected tab reconnects from the toolbar and executes again", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  await expect(page.getByText("Connected.", { exact: true })).toBeVisible();
+  await page.evaluate(async (path) => {
+    const { useQueries } = await import(/* @vite-ignore */ path);
+    useQueries.setState((s: { tabs: object[] }) => ({ tabs: s.tabs.map((t) => ({ ...t, status: "disconnected", error: "The connection to the Server was lost." })) }));
+  }, queries);
+  const run = page.getByRole("button", { name: "Execute", exact: true });
+  await expect(run).toBeDisabled();
+  await page.getByRole("button", { name: "Reconnect", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Reconnect", exact: true })).toHaveCount(0);
+  await expect(run).toBeEnabled();
+  await execute(page, "SELECT 1;");
+  await expect(page.getByTestId("data-grid-canvas")).toBeVisible();
+});

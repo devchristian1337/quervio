@@ -197,12 +197,19 @@ export const useSettings = create<SettingsState>()((set, get) => {
   };
 });
 
+let loadFailed = false;
+
+/** Whether the app runs on the defaults because settings.json could not be read. */
+export const settingsLoadFailed = () => loadFailed;
+
 /** Reads settings.json; a missing or broken file leaves the defaults. */
 export async function loadSettings() {
+  loadFailed = false;
   try {
     const text = await api.settingsLoad();
     useSettings.setState({ settings: merge(text ? (JSON.parse(text) as Partial<Settings>) : null) });
   } catch (error) {
+    loadFailed = true;
     console.error("settings not loaded", error);
   }
 }

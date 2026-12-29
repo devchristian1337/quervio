@@ -10,6 +10,7 @@ import { executeOptions, useSettings } from "@/stores/settings";
 import type { ColumnKind, ExecutionEvent, Outcome } from "@/lib/execution";
 import { useSqlcmdConfirmation } from "@/stores/sqlcmd";
 import {invalidateCatalog} from "@/lib/metadata-events";
+import { savedDatabase } from "@/lib/tab-context";
 import { decodeWindow, forgetFirstBlocks, rememberFirstBlock, ROW_BLOCK } from "@/lib/results";
 
 export interface MessageLine {
@@ -53,6 +54,8 @@ export interface QueryTab {
   outcome: Outcome | null;
   /** Bumped when an Execution's output replaces the last one's, so grids drop rows cached from it. */
   runId: number;
+  /** A new Execution runs but its output does not show yet: Rust already keeps its rows, not the ones on screen. */
+  outputReplaced?: boolean;
   /** The Execution has run longer than LONG_RUN_MS: only then does the UI show it running. */
   longRunning: boolean;
   startedAt: number | null;
@@ -101,6 +104,8 @@ interface QueriesState {
   cycle: (step: 1 | -1) => void;
   setDirty: (id: string, dirty: boolean) => void;
   markSaved: (id: string, filePath: string, dirty: boolean) => void;
+  /** Opens a new Session for a disconnected tab, on its Saved Connection. */
+  reconnect: (id: string) => Promise<void>;
   close: (id: string) => Promise<void>;
   activate: (id: string) => void;
   setView: (id: string, view: QueryTab["view"]) => void;
@@ -297,6 +302,27 @@ export const useQueries = create<QueriesState>((set, get) => {
       tabs: s.tabs.map((t) => (t.id === id ? { ...t, ...(typeof change === "function" ? change(t) : change) } : t)),
     }));
 
+  /** Opens a tab's Session: "connecting" becomes "ready", or "disconnected" with the reason. */
+  const connect = async (id: string, connectionId: string, database: string | null, environment: Environment | null) => {
+    try {
+      const server = await api.openQuery(id, connectionId, database);
+      if (!get().tabs.some((t) => t.id === id)) {
+        // The first close may have reached Rust before query_open registered
+        // its Session. Close again after that registration has completed.
+        try { await api.closeQuery(id); }
+        catch (error) { toast.error("Could not close the completed connection", { description: errorMessage(error) }); }
+        return false;
+      }
+      patch(id, (tab) => ({ status: "ready", server, database: server.database, environment,
+        connectionName: server.connectionName ?? tab.connectionName,
+        login: server.login ?? tab.login }));
+      return true;
+    } catch (error) {
+      patch(id, { status: "disconnected", error: errorMessage(error) });
+      return false;
+    }
+  };
+
   return {
     tabs: [],
     activeId: null,
@@ -354,23 +380,18 @@ export const useQueries = create<QueriesState>((set, get) => {
         planMode: options.planMode ?? "none",
       };
       set((s) => ({ tabs: [...s.tabs, tab], activeId: options.activate === false ? s.activeId : id }));
-      try {
-        const server = await api.openQuery(id, connectionId, database);
-        if (!get().tabs.some((t) => t.id === id)) {
-          // The first close may have reached Rust before query_open registered
-          // its Session. Close again after that registration has completed.
-          try { await api.closeQuery(id); }
-          catch (error) { toast.error("Could not close the completed connection", { description: errorMessage(error) }); }
-          return;
-        }
-        patch(id, { status: "ready", server, database: server.database,
-          connectionName: server.connectionName ?? tab.connectionName,
-          login: server.login ?? tab.login });
-      } catch (error) {
-        patch(id, { status: "disconnected", error: errorMessage(error) });
-        return;
-      }
+      if (!(await connect(id, connectionId, database, tab.environment))) return;
       if (options.execute) await get().execute(id, { text, baseLine: 0 });
+    },
+
+    reconnect: async (id) => {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.status !== "disconnected") return;
+      const connection = useConnections.getState().connections.find((c) => c.id === tab.connectionId);
+      patch(id, { status: "connecting", error: null, openTransactions: 0 });
+      if (!(await connect(id, tab.connectionId, savedDatabase(tab), connection?.environment ?? tab.environment))) return;
+      // On the Saved Connection again, wherever SQLCMD had taken the tab.
+      patch(id, (t) => ({ sessionRevision: t.sessionRevision + 1, metadataAvailable: undefined }));
     },
 
     close: async (id) => {
@@ -421,7 +442,7 @@ export const useQueries = create<QueriesState>((set, get) => {
         }
         // Executing from here on, before another Execute can see "ready".
         if (prepared) {
-          patch(id, { status: "executing", longRunning: false, error: null });
+          patch(id, { status: "executing", longRunning: false, error: null, outputReplaced: true });
           running.set(id, new Promise((resolve) => { settled = resolve; }));
         }
       } finally {
@@ -447,7 +468,7 @@ export const useQueries = create<QueriesState>((set, get) => {
         const shown = staged;
         staged = null;
         // The outcome and time stay until this run's own replace them.
-        patch(id, (t) => ({ ...shown, runId: t.runId + 1, startedAt }));
+        patch(id, (t) => ({ ...shown, runId: t.runId + 1, startedAt, outputReplaced: false }));
       };
       const longRun = setTimeout(() => {
         const finished = staged?.outcome != null;

@@ -65,7 +65,8 @@ Closing a tab while it executes cancels the Execution, waits up to ten seconds f
 it to stop, and then asks about any transaction it left open. Closing Quervio asks
 first when queries are still running. When the connection is lost together with an
 open transaction or a temporary table, the tab becomes disconnected: its SQL and
-results stay, and a new tab is needed to continue. Execute waits for a database
+results stay, and **Reconnect** in the query toolbar opens a new Session on its
+Saved Connection without running anything. Execute waits for a database
 chosen just before, and does not run the script if that switch fails.
 
 Connection tests belong to the dialog values and opening that requested them.

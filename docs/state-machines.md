@@ -23,7 +23,6 @@ Indice:
 13. [SQL Tools Service e IntelliSense](#13-sql-tools-service-e-intellisense)
 14. [Dialoghi e richieste con revisione](#14-dialoghi-e-richieste-con-revisione)
 15. [Difetti confermati](#difetti-confermati)
-16. [Limiti noti, non corretti](#limiti-noti-non-corretti)
 
 ---
 
@@ -58,11 +57,13 @@ mappe di `QueryState` (`src-tauri/src/query.rs`), una voce per scheda.
 | In esecuzione | fine | Pronta | |
 | In esecuzione | `sessionClosed` | Disconnessa | connessione persa o impostazioni del piano non ripristinate |
 | Pronta | commit/rollback su Sessione persa | Disconnessa | vedi [3](#3-transazioni-della-sessione) |
+| Disconnessa | `reconnect` | In connessione | non esegue nulla; SQL e uscita restano |
 | Pronta, Disconnessa | `close` | Assente | |
 | In esecuzione | `closeSafely` | Pronta, poi Assente | prima annulla e attende l'Esecuzione |
 
-`disconnected` è terminale: non esiste una riconnessione della stessa scheda
-(vedi [Limiti noti](#limiti-noti-non-corretti)).
+La riconnessione è sempre una scelta esplicita: la nuova Sessione non ha tabelle temporanee né opzioni
+`SET`, quindi Execute non riconnette da solo. Torna alla Connessione salvata della scheda, anche dopo
+un `:connect`, e ne riprende l'Ambiente.
 
 Il driver riconnette da solo una Sessione inattiva che non ha nulla da perdere. È
 **persa** solo quando ha una transazione aperta o una tabella temporanea:
@@ -78,7 +79,7 @@ in `crates/quervio-core/src/execution.rs`.
 |---|---|
 | Ferma | `status: ready` |
 | In preparazione | `starting` contiene la scheda; lo stato è ancora `ready` |
-| Avviata, uscita trattenuta | `executing`, `longRunning: false`; sullo schermo c'è ancora l'uscita precedente |
+| Avviata, uscita trattenuta | `executing`, `outputReplaced: true`; sullo schermo c'è ancora l'uscita precedente |
 | Lunga, uscita in streaming | `executing`, `longRunning: true` dopo 300 ms |
 | Conclusa | `outcome`: `succeeded`, `failed`, `cancelled` |
 
@@ -92,7 +93,10 @@ in `crates/quervio-core/src/execution.rs`.
 - E4. `finished` arriva dopo ogni altro evento dell'uscita. `sessionClosed` può solo seguirlo o,
   con un piano richiesto, precederlo di poco.
 - E5. `runId` cresce quando l'uscita nuova sostituisce la vecchia.
-- E6. Un cambio di database già chiesto finisce prima che lo script parta; se fallisce, lo
+- E6. Finché l'uscita precedente è ancora sullo schermo (`outputReplaced`), la griglia non legge, non
+  copia e non esporta. Ogni Esecuzione scrive in Result set propri: chi sta ancora leggendo i
+  precedenti finisce su quelli.
+- E7. Un cambio di database già chiesto finisce prima che lo script parta; se fallisce, lo
   script non parte.
 
 | Da | Evento | A |
@@ -306,7 +310,8 @@ arresto dei processi → snapshot finale → chiusura. «Keep working» o «Canc
 **Invarianti**
 
 - A1. Ciò che si applica è ciò che è stato mostrato: script, Server, database e opzioni.
-- A2. Un token vale una volta e per 5 minuti; ce ne sono al massimo 16 per tipo.
+- A2. Un token vale una volta e per 5 minuti, poi viene tolto con ciò che trattiene (`expire_after`);
+  ce ne sono al massimo 16 per tipo.
 - A3. Un'anteprima che nessuno può più confermare viene scartata con la sua Sessione.
 - A4. Il risultato di una lettura vale solo per le opzioni con cui è partita.
 
@@ -316,6 +321,7 @@ arresto dei processi → snapshot finale → chiusura. «Keep working» o «Canc
 | In preparazione | pronta | Da confermare |
 | In preparazione | strumento chiuso | Scartata |
 | Da confermare | chiudi | Scartata |
+| Da confermare | 5 minuti | Scaduta, Sessione liberata |
 | Da confermare | conferma | In corso |
 | In corso | fine, errore, annulla | Completata o Fallita; i metadati si rileggono in ogni caso |
 | Lettura in corso | opzioni cambiate | risultato ignorato, invito a ripetere |
@@ -377,7 +383,8 @@ risposta conta solo se la revisione, o l'ambito, è ancora quello.
 | Cambio database | `useDatabase` | cambio successivo, scheda chiusa |
 
 Impostazioni (`src/stores/settings.ts`): invariate → modificate (300 ms) → in scrittura. Le scritture
-sono in ordine e l'uscita le attende.
+sono in ordine e l'uscita le attende. Se all'avvio il file non è leggibile, l'app avvisa e usa i valori
+predefiniti; il primo salvataggio conserva il vecchio file come `settings.json.bak`.
 
 ---
 
@@ -481,15 +488,20 @@ Correzione: `QueryState::start`, `Registration`, `CancelToken::time_out`.
 Test: `an_execution_is_listed_until_it_ends_and_never_unlists_another`,
 `late_reads_do_not_bring_back_a_closed_tab_and_a_lost_session_keeps_its_results`.
 
-## Limiti noti, non corretti
+### Issue 8 — Stati senza uscita o senza custodia (media)
 
-Raggiungibili, ma lasciati com'erano perché richiedono una scelta di prodotto o hanno effetto minimo.
+Trovati nella stessa verifica e corretti in un secondo passaggio. Sono tutti ricavati dal codice.
 
-- **`disconnected` è terminale.** Dopo una caduta di rete bisogna aprire un'altra scheda e copiare l'SQL.
-  `query_open` sa già sostituire la Sessione di una scheda; mancano il comando e la scelta su quando riconnettere.
-- **Primi 300 ms di una nuova Esecuzione.** Sullo schermo c'è ancora la griglia precedente, ma Rust ha già
-  sostituito i Result set: una copia o uno scorrimento in quell'istante legge le righe nuove.
-  L'ordinamento è già bloccato.
-- **`settings.json` illeggibile.** L'app parte con i valori predefiniti e la prima modifica li scrive sopra il file.
-- **Anteprime amministrative scadute.** La Sessione di un'anteprima lasciata aperta oltre 5 minuti si libera
-  solo alla chiusura del dialogo o alla preparazione successiva.
+| Difetto | Stato non valido |
+|---|---|
+| 8.1 | `disconnected` era terminale: dopo una caduta di rete, o un Server spento all'avvio, bisognava aprire un'altra scheda e copiare l'SQL. |
+| 8.2 | Nei primi 300 ms di un'Esecuzione la griglia precedente è ancora sullo schermo, ma Rust aveva già sostituito i Result set: copia, esportazione e scorrimento leggevano le righe nuove. Un'esportazione in corso, inoltre, tratteneva il lock che serviva alla nuova Esecuzione. |
+| 8.3 | Con `settings.json` illeggibile l'app partiva con i valori predefiniti e la prima modifica li scriveva sopra il file, senza avviso. |
+| 8.4 | Un'anteprima amministrativa lasciata aperta teneva la sua Sessione oltre i 5 minuti, fino alla preparazione successiva. |
+
+Correzione: `reconnect` e `outputReplaced` in `src/stores/queries.ts`, `QueryState::fresh_results`,
+`SettingsState`, `expire_after`.
+Test: `queries-lifecycle.test.ts`, `result-tabs.spec.ts`,
+`a_new_execution_leaves_the_reads_of_the_last_output_alone`,
+`a_file_that_cannot_be_read_as_settings_is_kept_when_the_defaults_replace_it`,
+`an_unanswered_preview_frees_what_it_holds_when_it_expires`.

@@ -45,7 +45,7 @@ impl SessionTarget {
 #[derive(Default)]
 pub struct QueryState {
     connections: Mutex<HashMap<String, SessionTarget>>,
-    sqlcmd: Mutex<HashMap<String, PendingSqlcmd>>,
+    sqlcmd: Arc<Mutex<HashMap<String, PendingSqlcmd>>>,
     sessions: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Session>>>>,
     /// Bumped whenever a tab is closed or its Session is invalidated, so an
     /// in-flight `query_open`, Azure DB reconnect, or SQLCMD `:connect` never
@@ -444,6 +444,7 @@ pub async fn query_sqlcmd_prepare(
             needs_confirmation,
         },
     );
+    crate::management::expire_after(&state.sqlcmd, &token, SQLCMD_PREVIEW_LIFETIME);
     Ok(SqlcmdPreview::Ready {
         token,
         script: preview,
@@ -528,7 +529,6 @@ pub async fn query_sqlcmd_execute(
     let cancel = run.registration.cancel.clone();
     let started = std::time::Instant::now();
     let results = run.results.clone();
-    results.write().unwrap().clear();
     let mut active = run.session.lock().await;
     let mut lost = false;
     let mut outcome = Outcome::Succeeded;
@@ -903,14 +903,16 @@ impl QueryState {
         let sessions = self.sessions.lock().await;
         let session = sessions.get(tab_id).cloned().ok_or(NOT_CONNECTED)?;
         let registration = self.register(tab_id, timeout_seconds)?;
-        let results = self
-            .results
-            .lock()
-            .unwrap()
-            .entry(tab_id.to_string())
-            .or_default()
-            .clone();
-        Ok(Run { session, results, registration })
+        Ok(Run { session, results: self.fresh_results(tab_id), registration })
+    }
+
+    /// The new Execution writes its Result Sets apart from the last one's: a
+    /// copy, an export or a sort still working on those neither sees the new
+    /// rows nor holds them up.
+    fn fresh_results(&self, tab_id: &str) -> SharedResults {
+        let results = SharedResults::default();
+        self.results.lock().unwrap().insert(tab_id.to_string(), results.clone());
+        results
     }
 
     fn register(&self, tab_id: &str, timeout_seconds: u64) -> CommandResult<Registration<'_>> {
@@ -1785,6 +1787,21 @@ mod tests {
         assert!(state.with_set("tab-1", 0, |_| ()).is_err());
         assert!(state.read_set("tab-1", 0, |_| ()).await.is_err());
         assert!(state.results.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_new_execution_leaves_the_reads_of_the_last_output_alone() {
+        use quervio_core::results::{ColumnKind, ResultColumn, ResultSet};
+        let state = QueryState::default();
+        let set = || ResultSet::new(vec![ResultColumn { name: "A".into(), kind: ColumnKind::Text }]);
+        state.fresh_results("tab-1").write().unwrap().push(set());
+        // An export under way holds the last output for as long as it takes.
+        let exporting = state.results("tab-1").unwrap();
+        let reading = exporting.read().unwrap();
+        let next = state.fresh_results("tab-1");
+        assert!(next.try_write().is_ok_and(|sets| sets.is_empty()));
+        assert_eq!(reading.len(), 1);
+        assert!(state.with_set("tab-1", 0, |_| ()).is_err());
     }
 
     #[tokio::test]

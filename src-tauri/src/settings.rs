@@ -11,34 +11,34 @@ use crate::explorer::{CommandResult, message};
 
 pub struct SettingsState {
     path: PathBuf,
-    lock: Mutex<()>,
+    /// Set when the file could not be read as settings: the page then runs on
+    /// the defaults, and saving them must not destroy what is in the file.
+    unreadable: Mutex<bool>,
 }
 
 impl SettingsState {
     pub fn new(data_dir: &std::path::Path) -> Self {
         Self {
             path: data_dir.join("settings.json"),
-            lock: Mutex::new(()),
+            unreadable: Mutex::new(false),
         }
     }
 
     pub fn load(&self) -> CommandResult<Option<String>> {
-        let _guard = self.lock.lock().map_err(message)?;
-        match std::fs::read_to_string(&self.path) {
+        let mut unreadable = self.unreadable.lock().map_err(message)?;
+        let loaded = match std::fs::read_to_string(&self.path) {
             // Tolerate a BOM, e.g. if the file was edited with Notepad.
-            Ok(text) => Ok(Some(text.trim_start_matches('\u{feff}').to_string())),
+            Ok(text) => validate(text.trim_start_matches('\u{feff}')).map(|text| Some(text.to_string())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(message(error)),
-        }
+        };
+        *unreadable = loaded.is_err();
+        loaded
     }
 
     pub fn save(&self, settings: &str) -> CommandResult<()> {
-        let parsed: serde_json::Value =
-            serde_json::from_str(settings).map_err(|_| "Settings must be a valid JSON object.")?;
-        if !parsed.is_object() {
-            return Err("Settings must be a valid JSON object.".into());
-        }
-        let _guard = self.lock.lock().map_err(message)?;
+        validate(settings)?;
+        let mut unreadable = self.unreadable.lock().map_err(message)?;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(message)?;
         }
@@ -50,12 +50,25 @@ impl SettingsState {
             file.write_all(settings.as_bytes()).map_err(message)?;
             file.sync_all().map_err(message)?;
             drop(file);
+            if *unreadable && self.path.exists() {
+                // If it cannot be set aside, it is not overwritten either.
+                std::fs::rename(&self.path, self.path.with_file_name("settings.json.bak")).map_err(message)?;
+            }
             std::fs::rename(&temporary, &self.path).map_err(message)
         })();
         if written.is_err() {
             let _ = std::fs::remove_file(&temporary);
+        } else {
+            *unreadable = false;
         }
         written
+    }
+}
+
+fn validate(settings: &str) -> CommandResult<&str> {
+    match serde_json::from_str::<serde_json::Value>(settings) {
+        Ok(value) if value.is_object() => Ok(settings),
+        _ => Err("Settings must be a valid JSON object.".into()),
     }
 }
 
@@ -86,6 +99,25 @@ pub fn settings_data_dir(state: State<'_, SettingsState>) -> String {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_file_that_cannot_be_read_as_settings_is_kept_when_the_defaults_replace_it() {
+        let dir = std::env::temp_dir().join(format!("quervio-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, backup) = (dir.join("settings.json"), dir.join("settings.json.bak"));
+        for broken in [&b"{\"theme\": \"dark\", // mine"[..], b"[]", &[0xff, 0xfe, 0x7b]] {
+            std::fs::write(&path, broken).unwrap();
+            let state = SettingsState::new(&dir);
+            assert!(state.load().is_err());
+            state.save("{\"theme\":\"light\"}").unwrap();
+            assert_eq!(std::fs::read(&backup).unwrap(), broken);
+            // Only that once: from here on the file is the app's own.
+            state.save("{\"theme\":\"system\"}").unwrap();
+            assert_eq!(std::fs::read(&backup).unwrap(), broken);
+            assert_eq!(state.load().unwrap().as_deref(), Some("{\"theme\":\"system\"}"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn settings_save_rejects_invalid_json_and_serializes_concurrent_writes() {

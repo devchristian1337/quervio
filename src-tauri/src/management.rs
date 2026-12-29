@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tauri::{Manager, State, ipc::Channel};
@@ -28,9 +28,30 @@ struct BridgePending {
 }
 #[derive(Default)]
 pub struct ManagementState {
-    pending: Mutex<HashMap<String, Pending>>,
-    bridge: Mutex<HashMap<String, BridgePending>>,
+    pending: Arc<Mutex<HashMap<String, Pending>>>,
+    bridge: Arc<Mutex<HashMap<String, BridgePending>>>,
     running: Mutex<HashMap<String, quervio_core::execution::CancelToken>>,
+}
+
+/// How long a preview can be confirmed.
+const PREVIEW_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Drops an unanswered preview when its time is up, and with it the Session
+/// or the script it holds, rather than when another one is prepared.
+pub(crate) fn expire_after<T: Send + 'static>(
+    previews: &Arc<Mutex<HashMap<String, T>>>,
+    token: &str,
+    lifetime: Duration,
+) {
+    let previews = Arc::downgrade(previews);
+    let token = token.to_string();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(lifetime).await;
+        if let Some(previews) = previews.upgrade() {
+            let expired = previews.lock().unwrap().remove(&token);
+            drop(expired);
+        }
+    });
 }
 
 #[derive(Serialize)]
@@ -128,18 +149,19 @@ pub async fn management_prepare(
         expires_in_seconds: 300,
     };
     let mut pending = state.pending.lock().unwrap();
-    pending.retain(|_, p| p.created.elapsed() < Duration::from_secs(300));
+    pending.retain(|_, p| p.created.elapsed() < PREVIEW_LIFETIME);
     if pending.len() >= 16 {
         return Err("Close an existing operation preview before preparing another.".into());
     }
     pending.insert(
-        token,
+        token.clone(),
         Pending {
             session,
             script,
             created: Instant::now(),
         },
     );
+    expire_after(&state.pending, &token, PREVIEW_LIFETIME);
     Ok(preview)
 }
 
@@ -165,7 +187,7 @@ pub async fn management_apply(
         .unwrap()
         .remove(&token)
         .ok_or("The operation preview is missing or already used.")?;
-    if pending.created.elapsed() >= Duration::from_secs(300) {
+    if pending.created.elapsed() >= PREVIEW_LIFETIME {
         return Err("The preview expired. Prepare it again.".into());
     }
     let _ = on_event.send(Progress {
@@ -302,12 +324,12 @@ pub fn management_bridge_prepare(
     let token = uuid::Uuid::new_v4().to_string();
     let result = serde_json::json!({"token":token,"server":connection.server,"database":database.clone().or(connection.default_database.clone()).unwrap_or("master".into()),"action":request.action});
     let mut pending = state.bridge.lock().unwrap();
-    pending.retain(|_, p| p.created.elapsed() < Duration::from_secs(300));
+    pending.retain(|_, p| p.created.elapsed() < PREVIEW_LIFETIME);
     if pending.len() >= 16 {
         return Err("Too many pending Microsoft operations.".into());
     }
     pending.insert(
-        token,
+        token.clone(),
         BridgePending {
             id,
             database,
@@ -317,6 +339,7 @@ pub fn management_bridge_prepare(
             created: Instant::now(),
         },
     );
+    expire_after(&state.bridge, &token, PREVIEW_LIFETIME);
     Ok(result)
 }
 
@@ -347,7 +370,7 @@ pub async fn management_bridge(
             .remove(&token)
             .ok_or("Microsoft preview expired or already used.")?;
         let snapshot = serde_json::to_value(explorer.connection(&id)?).map_err(message)?;
-        if pending.created.elapsed() >= Duration::from_secs(300)
+        if pending.created.elapsed() >= PREVIEW_LIFETIME
             || pending.id != id
             || pending.database != database
             || pending.action != request.action
@@ -496,4 +519,30 @@ pub(crate) fn selected_component(app: &tauri::AppHandle, kind: &str) -> Option<P
         .join(format!("{kind}.json"));
     let selected: PathBuf = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     selected.is_file().then_some(selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unanswered_preview_frees_what_it_holds_when_it_expires() {
+        // Stands for the Session: alive while the preview holds it.
+        let held = Arc::new(());
+        let previews = Arc::new(Mutex::new(HashMap::new()));
+        for token in ["left open", "just prepared"] {
+            previews.lock().unwrap().insert(token.to_string(), held.clone());
+        }
+        expire_after(&previews, "left open", Duration::from_millis(20));
+        expire_after(&previews, "just prepared", Duration::from_secs(300));
+        // One confirmed or discarded before its time has nothing left to drop.
+        expire_after(&previews, "confirmed", Duration::from_millis(1));
+        assert_eq!(Arc::strong_count(&held), 3);
+        for _ in 0..200 {
+            if Arc::strong_count(&held) == 2 { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(previews.lock().unwrap().keys().collect::<Vec<_>>(), ["just prepared"]);
+        assert_eq!(Arc::strong_count(&held), 2);
+    }
 }

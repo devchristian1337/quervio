@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Loader2,
   Play,
+  RefreshCw,
   Save,
   Square,
   Workflow,
@@ -423,6 +424,13 @@ function Toolbar({ tab }: { tab: QueryTab }) {
         <span className="ml-2 flex items-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 className="size-3 animate-spin" /> Connecting…
         </span>
+      )}
+      {tab.status === "disconnected" && (
+        <Tip label="Open a new Session on this tab's saved connection. Temporary tables and SET options start over." wrap>
+          <Button size="sm" variant="outline" className="ml-2 h-7" onClick={() => void useQueries.getState().reconnect(tab.id)}>
+            <RefreshCw /> Reconnect
+          </Button>
+        </Tip>
       )}
       {tab.status === "disconnected" && tab.error && (
         <Tip label={tab.error}>

@@ -130,7 +130,7 @@ const TIMED_OUT: &str =
     "Execution Timeout Expired. The query ran longer than the timeout set in Settings > Query.";
 
 /// Why a tab whose Session is lost cannot go on.
-pub const SESSION_LOST: &str = "The connection to the Server was lost, and with it the Session's temporary tables and any open transaction. Open a new query tab to continue.";
+pub const SESSION_LOST: &str = "The connection to the Server was lost, and with it the Session's temporary tables and any open transaction. Reconnect to continue in a new Session.";
 
 /// The SET options under which the Server does not run statements. Each is
 /// turned off in a batch of its own, as SHOWPLAN requires.
