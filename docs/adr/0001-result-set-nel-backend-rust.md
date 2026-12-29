@@ -4,5 +4,5 @@ Le righe di un Result set vengono lette dal Server in streaming e tenute nel pro
 
 ## Consequences
 
-- Copia, esportazione CSV e ordinamento lavorano sui dati lato Rust, non sulla griglia.
+- Copia, esportazione (CSV, Excel, Markdown) e ordinamento lavorano sui dati lato Rust, non sulla griglia.
 - La memoria dei Result set va liberata in modo esplicito quando una Scheda query viene chiusa o rieseguita.

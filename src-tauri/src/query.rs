@@ -153,173 +153,62 @@ fn sibling_temp_path(path: &std::path::Path, suffix: &str) -> CommandResult<std:
     Ok(path.with_file_name(format!("{file_name}.{suffix}.{}", uuid::Uuid::new_v4())))
 }
 
-fn export_xlsx_with_bridge(
-    results: &SharedResults,
-    set: usize,
+/// Writes a file whole or not at all: beside `path` first, then in its place.
+fn write_export(
     path: &std::path::Path,
-    bridge: &std::path::Path,
+    extension: &str,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
 ) -> CommandResult<()> {
-    use std::io::{Read, Write};
-    // Validate existence and clipping before spawning the bridge subprocess.
-    {
-        let sets = results.read().unwrap();
-        let data = sets.get(set).ok_or("This result no longer exists.")?;
-        if data.has_clipped_cells() {
-            return Err(CLIPPED_EXPORT_ERROR.into());
-        }
-    }
-    let mut command = std::process::Command::new(bridge);
-    command
-        .arg("--result-export")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    crate::processes::configure_std(&mut command);
-    let mut child = command.spawn().map_err(message)?;
-    let _registration = crate::processes::Registration::new(child.id());
-    let mut stdout = child.stdout.take().ok_or("Excel writer stdout missing.")?;
-    let output = std::thread::spawn(move || {
-        let mut result = String::new();
-        stdout.read_to_string(&mut result).map(|_| result)
-    });
-    // Hold `results.read()` only while streaming rows to stdin, releasing it
-    // before waiting on workbook compression/IO in `child.wait()`.
-    let write_result = (|| -> CommandResult<()> {
-        let sets = results.read().unwrap();
-        let data = sets.get(set).ok_or("This result no longer exists.")?;
-        if data.has_clipped_cells() {
-            return Err(CLIPPED_EXPORT_ERROR.into());
-        }
-        let mut input =
-            std::io::BufWriter::new(child.stdin.take().ok_or("Excel writer stdin missing.")?);
-        serde_json::to_writer(
-            &mut input,
-            &serde_json::json!({"path":path,"columns":data.columns().iter().map(|c|c.name.clone()).collect::<Vec<_>>()}),
-        )
-        .map_err(message)?;
-        writeln!(input).map_err(message)?;
-        for row in 0..data.row_count() {
-            let values = (0..data.columns().len())
-                .map(|column| data.cell(row, column).and_then(|c| c.text))
-                .collect::<Vec<_>>();
-            serde_json::to_writer(&mut input, &values).map_err(message)?;
-            writeln!(input).map_err(message)?;
-        }
-        writeln!(input, "{{\"end\":true}}").map_err(message)?;
-        input.flush().map_err(message)?;
-        Ok(())
+    let temporary = sibling_temp_path(path, &format!("{extension}.partial"))?;
+    let result = (|| {
+        let mut writer = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
+        write(&mut writer)?;
+        writer.into_inner()?.sync_all()?;
+        std::fs::rename(&temporary, path)
     })();
-    if write_result.is_err() {
-        let _ = child.kill();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
     }
-    let status = child.wait().map_err(message)?;
-    let response = output
-        .join()
-        .map_err(|_| "Excel writer output failed.")?
-        .map_err(message)?;
-    let last: Option<serde_json::Value> = response
-        .lines()
-        .last()
-        .and_then(|line| serde_json::from_str(line).ok());
-    // When the writer stops on a value, the broken pipe is only the symptom: report its reason.
-    if let Some(error) = last.as_ref().filter(|l| l["type"] == "error") {
-        return Err(error["message"]
-            .as_str()
-            .unwrap_or("Excel export failed.")
-            .into());
-    }
-    write_result?;
-    let last = last.ok_or("Excel writer did not return a result.")?;
-    if !status.success() || last["type"] != "result" {
-        return Err(last["message"]
-            .as_str()
-            .unwrap_or("Excel export failed.")
-            .into());
-    }
-    Ok(())
+    result.map_err(message)
 }
 
 fn write_markdown_file(
     data: &quervio_core::results::ResultSet,
     path: &std::path::Path,
 ) -> CommandResult<()> {
-    use std::io::Write;
     if data.has_clipped_cells() {
         return Err(CLIPPED_EXPORT_ERROR.into());
     }
-    let temporary = sibling_temp_path(path, "md.partial")?;
-    let result = (|| -> CommandResult<()> {
-        let file = std::fs::File::create(&temporary).map_err(message)?;
-        let mut writer = std::io::BufWriter::new(file);
-        data.write_markdown(&mut writer, 0..usize::MAX, 0..usize::MAX)
-            .map_err(message)?;
-        writer.flush().map_err(message)?;
-        writer
-            .into_inner()
-            .map_err(message)?
-            .sync_all()
-            .map_err(message)?;
-        std::fs::rename(&temporary, path).map_err(message)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+    write_export(path, "md", |out| data.write_markdown(out, 0..usize::MAX, 0..usize::MAX))
+}
+
+fn write_result_file(
+    data: &quervio_core::results::ResultSet,
+    path: &std::path::Path,
+    format: &str,
+) -> CommandResult<()> {
+    if data.has_clipped_cells() {
+        return Err(CLIPPED_EXPORT_ERROR.into());
     }
-    result
+    match format {
+        "csv" => write_export(path, "csv", |out| data.write_csv(out)),
+        "xlsx" => write_export(path, "xlsx", |out| data.write_xlsx(out)),
+        _ => Err("Choose CSV or XLSX.".into()),
+    }
 }
 
 /// Result data stays in Rust; only the local output path crosses the webview.
 #[tauri::command]
 pub async fn result_export_file(
-    app: tauri::AppHandle,
     state: State<'_, QueryState>,
     tab_id: String,
     set: usize,
     path: std::path::PathBuf,
     format: String,
 ) -> CommandResult<()> {
-    let results = state.results(&tab_id)?;
-    let bridge = if format == "xlsx" {
-        Some(
-            crate::management::bridge_path(&app)
-                .ok_or("Excel export requires the Microsoft bridge. Open Tools > Components.")?,
-        )
-    } else {
-        None
-    };
-    if format != "csv" && format != "xlsx" {
-        return Err("Choose CSV or XLSX.".into());
-    }
-    tokio::task::spawn_blocking(move || -> CommandResult<()> {
-        use std::io::Write;
-        if let Some(bridge) = bridge {
-            export_xlsx_with_bridge(&results, set, &path, &bridge)
-        } else {
-            let sets = results.read().unwrap();
-            let data = sets.get(set).ok_or("This result no longer exists.")?;
-            if data.has_clipped_cells() {
-                return Err(CLIPPED_EXPORT_ERROR.into());
-            }
-            let temporary = sibling_temp_path(&path, "csv.partial")?;
-            let result = (|| -> CommandResult<()> {
-                let mut writer =
-                    std::io::BufWriter::new(std::fs::File::create(&temporary).map_err(message)?);
-                data.write_csv(&mut writer).map_err(message)?;
-                writer.flush().map_err(message)?;
-                writer
-                    .into_inner()
-                    .map_err(message)?
-                    .sync_all()
-                    .map_err(message)?;
-                std::fs::rename(&temporary, &path).map_err(message)
-            })();
-            if result.is_err() {
-                let _ = std::fs::remove_file(&temporary);
-            }
-            result
-        }
-    })
-    .await
-    .map_err(message)?
+    state
+        .read_set(&tab_id, set, move |set| write_result_file(set, &path, &format))
+        .await?
 }
 
 /// An expanded SQLCMD script waiting for its review.
@@ -1804,52 +1693,25 @@ mod tests {
         assert!(state.with_set("tab-1", 0, |_| ()).is_err());
     }
 
-    #[tokio::test]
-    async fn export_xlsx_registers_child_for_shutdown_and_releases_results_lock() {
+    #[test]
+    fn a_result_file_replaces_the_last_one_only_when_it_is_complete() {
         use quervio_core::results::{ColumnKind, ResultColumn, ResultSet};
-        let dir = std::env::temp_dir().join(format!("quervio-xlsx-reg-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("quervio-export-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        #[cfg(windows)]
-        let bridge = {
-            let p = dir.join("fake-bridge.cmd");
-            std::fs::write(
-                &p,
-                "@echo off\r\nmore > nul\r\nping -n 15 127.0.0.1 > nul\r\necho {\"type\":\"result\",\"value\":{\"rows\":0}}\r\n",
-            )
-            .unwrap();
-            p
-        };
-        #[cfg(not(windows))]
-        let bridge = {
-            use std::os::unix::fs::PermissionsExt;
-            let p = dir.join("fake-bridge.sh");
-            std::fs::write(&p, "#!/bin/sh\ncat >/dev/null\nsleep 15\necho '{\"type\":\"result\",\"value\":{\"rows\":0}}'\n").unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            p
-        };
-        let results: SharedResults = Arc::new(std::sync::RwLock::new(vec![ResultSet::new(vec![
-            ResultColumn {
-                name: "A".into(),
-                kind: ColumnKind::Text,
-            },
-        ])]));
-        let results_clone = Arc::clone(&results);
-        let out_path = dir.join("out.xlsx");
-        let task = tokio::task::spawn_blocking(move || {
-            export_xlsx_with_bridge(&results_clone, 0, &out_path, &bridge)
-        });
-
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        // `results.read()` must already be released while waiting on the bridge process.
-        assert!(results.try_write().is_ok());
-
-        // `processes::shutdown()` must terminate the registered bridge child promptly.
-        crate::processes::shutdown().await;
-        let finished = tokio::time::timeout(std::time::Duration::from_secs(5), task)
-            .await
-            .expect("export bridge must be terminated by processes::shutdown()")
-            .unwrap();
-        assert!(finished.is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let set = |name: &str| ResultSet::new(vec![ResultColumn { name: name.into(), kind: ColumnKind::Text }]);
+        for (format, start, refused) in [
+            ("csv", &b"\xef\xbb\xbf\"A\""[..], "=1+1".to_string()),
+            ("xlsx", &b"PK\x03\x04"[..], "x".repeat(32_768)),
+        ] {
+            let path = dir.join(format!("result.{format}"));
+            std::fs::write(&path, "last export").unwrap();
+            assert!(write_result_file(&set(&refused), &path, format).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"last export");
+            write_result_file(&set("A"), &path, format).unwrap();
+            assert!(std::fs::read(&path).unwrap().starts_with(start));
+        }
+        assert!(write_result_file(&set("A"), &dir.join("result.txt"), "txt").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a partial file was left");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

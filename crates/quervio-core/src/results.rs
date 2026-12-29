@@ -126,13 +126,19 @@ impl ResultSet {
         self.clipped.0.iter().any(|word| *word != 0)
     }
 
-    pub fn write_csv(&self, out: &mut impl Write) -> io::Result<()> {
+    /// A file with cut values would pass for complete data.
+    pub(crate) fn refuse_clipped(&self) -> io::Result<()> {
         if self.has_clipped_cells() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "This result contains truncated values. Increase the cell limit and rerun the query before exporting.",
             ));
         }
+        Ok(())
+    }
+
+    pub fn write_csv(&self, out: &mut impl Write) -> io::Result<()> {
+        self.refuse_clipped()?;
         let formula_error = || {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -197,16 +203,30 @@ impl ResultSet {
     }
 
     /// Renders displayed rows on every core and hands the pieces to `write`
-    /// in order, a few at a time, so the text of a whole Result Set is never
-    /// held twice by an export.
+    /// in order.
     fn render_rows(
         &self,
         rows: &[Range<usize>],
         render: impl Fn(StoredRow, &mut String) + Sync,
         mut write: impl FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()> {
+        self.render_pieces(rows, 0, |_, row, piece| render(row, piece), |piece| piece, |piece| write(&piece))
+    }
+
+    /// `render_rows` where each piece also goes through `finish` on the core
+    /// that rendered it, a few at a time, so the text of a whole Result Set
+    /// is never held twice by an export. `render` gets the displayed row's
+    /// number too; `markup` is about how many bytes it adds to a row's text.
+    pub(crate) fn render_pieces<T: Send>(
+        &self,
+        rows: &[Range<usize>],
+        markup: usize,
+        render: impl Fn(usize, StoredRow, &mut String) + Sync,
+        finish: impl Fn(String) -> T + Sync,
+        mut write: impl FnMut(T) -> io::Result<()>,
+    ) -> io::Result<()> {
         let text: usize = self.segments.iter().map(|segment| segment.text.len()).sum();
-        let row_text = text / self.rows.max(1) + 1;
+        let row_text = text / self.rows.max(1) + 1 + markup;
         let piece_rows = (PIECE_TEXT / row_text).clamp(1, PIECE_ROWS);
         let mut pieces = rows.iter().flat_map(|range| {
             range
@@ -220,17 +240,17 @@ impl ResultSet {
             if group.is_empty() {
                 return Ok(());
             }
-            let rendered: Vec<String> = group
+            let rendered: Vec<T> = group
                 .into_par_iter()
                 .map(|range| {
                     let mut piece = String::with_capacity(range.len() * (row_text + row_text / 4));
                     for row in range {
-                        render(self.stored_row(self.stored(row)), &mut piece);
+                        render(row, self.shown_row(row), &mut piece);
                     }
-                    piece
+                    finish(piece)
                 })
                 .collect();
-            for piece in &rendered {
+            for piece in rendered {
                 write(piece)?;
             }
         }
@@ -482,6 +502,11 @@ impl ResultSet {
             first_cell: row * self.columns.len(),
             first_end: (row - segment.first_row) * self.columns.len(),
         }
+    }
+
+    /// The stored row shown at `row`.
+    pub(crate) fn shown_row(&self, row: usize) -> StoredRow<'_> {
+        self.stored_row(self.stored(row))
     }
 
     fn cell_text(&self, row: usize, column: usize) -> Option<&str> {
@@ -776,7 +801,7 @@ fn is_spreadsheet_formula(text: &str) -> bool {
 
 /// One stored row, for reading its cells.
 #[derive(Clone, Copy)]
-struct StoredRow<'a> {
+pub(crate) struct StoredRow<'a> {
     segment: &'a Segment,
     nulls: &'a BitSet,
     /// Its first cell in the whole set, for `nulls`.
@@ -786,7 +811,7 @@ struct StoredRow<'a> {
 }
 
 impl<'a> StoredRow<'a> {
-    fn text(&self, column: usize) -> Option<&'a str> {
+    pub(crate) fn text(&self, column: usize) -> Option<&'a str> {
         if self.nulls.get(self.first_cell + column) {
             return None;
         }

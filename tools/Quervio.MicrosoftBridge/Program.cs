@@ -110,7 +110,6 @@ internal static class Program
             CultureInfo.DefaultThreadCurrentUICulture = Invariant;
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             if (options.Contains("--self-test")) { await SelfTest(); return 0; }
-            if (options.Contains("--result-export")) { ResultExport(); return 0; }
             if (options.Contains("--version")) { Emit(new { version = "1.0", runtime = Environment.Version.ToString() }); return 0; }
             if (options.Contains("--access-token")) { var token = await Token("https://database.windows.net/.default"); Emit(new { accessToken = token.Token, expiresOn = token.ExpiresOn.ToUnixTimeSeconds() }); return 0; }
             var request = JsonNode.Parse(await Console.In.ReadLineAsync() ?? "")!.AsObject();
@@ -146,16 +145,6 @@ internal static class Program
             string text = RedactSecrets(string.Join(" ", causes));
             Emit(new { type = "error", message = text }); return 1;
         }
-    }
-
-    private static void ResultExport()
-    {
-        var header = JsonNode.Parse(Console.In.ReadLine() ?? throw new EndOfStreamException())!.AsObject();
-        string path = header["path"]!.GetValue<string>(), temp = path + ".quervio-partial-" + Guid.NewGuid().ToString("N");
-        string[] columns = header["columns"]!.AsArray().Select(c => c!.GetValue<string>()).ToArray();
-        IEnumerable<string?[]> Rows() { while (true) { string line = Console.In.ReadLine() ?? throw new EndOfStreamException("Result export was interrupted."); if (line == "{\"end\":true}") yield break; yield return JsonSerializer.Deserialize<string?[]>(line) ?? throw new InvalidDataException("Invalid result row."); } }
-        try { long rows = WriteWorkbook(temp, columns, Rows()); File.Move(temp, path, true); Emit(new { type = "result", value = new { path, rows } }); }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
     private static async Task SelfTest()

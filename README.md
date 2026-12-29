@@ -200,7 +200,8 @@ or database. Query tabs keep their dedicated Rust sessions.
   or columns, including separate Ctrl+click selections, in their displayed order.
   Copy all as Markdown and file exports use the whole Result set.
   Large exports stream on the backend. Truncated cell values cannot be exported
-  as complete data. Excel uses text cells to retain numeric/date precision.
+  as complete data. Excel uses text cells to retain numeric/date precision; the
+  results grid writes the workbook itself, without the Microsoft bridge.
   CSV rejects formula-like text in cells and column names (including formulas
   hidden behind leading whitespace), rather than changing exported values.
   Signed numeric literals remain supported. Use XLSX for formula-like text.

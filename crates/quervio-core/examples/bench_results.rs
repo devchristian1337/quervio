@@ -89,6 +89,10 @@ fn main() {
         set.write_csv(&mut out).unwrap();
         out.flush()
     });
+    time("export Excel (to memory)", 3, || {
+        let mut out = std::io::Cursor::new(Vec::new());
+        set.write_xlsx(&mut out).map(|()| out.into_inner().len())
+    });
     time("copy text", 3, || set.copy_text(0..rows, 0..6, true).len());
     time("copy Markdown", 3, || set.markdown(0..rows, 0..6).len());
     set.sort(Some((1, SortDirection::Descending)));

@@ -21,5 +21,6 @@ pub mod session;
 pub mod sql_format;
 pub mod sqlcmd;
 pub mod ssms;
+mod xlsx;
 
 pub use error::{Error, Result};
