@@ -38,11 +38,17 @@ impl CancelToken {
 
     /// Cancels because the execution timeout expired, which the Messages say.
     pub fn time_out(&self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // The reason first: whoever sees the token cancelled reads why.
         self.timed_out
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.handle.cancel();
+    }
+
+    /// Whether both cancel the same Execution.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -122,6 +128,28 @@ pub enum ExecutionEvent {
 const CANCELLED: &str = "Query was cancelled by user.";
 const TIMED_OUT: &str =
     "Execution Timeout Expired. The query ran longer than the timeout set in Settings > Query.";
+
+/// Why a tab whose Session is lost cannot go on.
+pub const SESSION_LOST: &str = "The connection to the Server was lost, and with it the Session's temporary tables and any open transaction. Open a new query tab to continue.";
+
+/// The SET options under which the Server does not run statements. Each is
+/// turned off in a batch of its own, as SHOWPLAN requires.
+const NOT_EXECUTING: [&str; 6] = [
+    "PARSEONLY",
+    "NOEXEC",
+    "FMTONLY",
+    "SHOWPLAN_XML",
+    "SHOWPLAN_ALL",
+    "SHOWPLAN_TEXT",
+];
+
+/// See `Session::settle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settled {
+    pub open_transactions: i64,
+    /// The connection is gone and cannot come back as the same Session.
+    pub lost: bool,
+}
 
 /// How often streaming Result Sets report their row count.
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
@@ -373,16 +401,18 @@ impl Session {
             }
         }
 
-        let open_transactions = match self.query("SELECT @@TRANCOUNT").await {
-            Ok(rows) => rows.first().and_then(|row| int(row, 0).ok()).unwrap_or(0),
-            Err(_) => 0,
-        };
+        let settled = self.settle().await;
         emit(ExecutionEvent::Finished {
             outcome,
             elapsed_ms: started.elapsed().as_millis() as u64,
             database: self.client.database().to_string(),
-            open_transactions,
+            open_transactions: settled.open_transactions,
         });
+        if settled.lost {
+            emit(ExecutionEvent::SessionClosed {
+                reason: SESSION_LOST.into(),
+            });
+        }
         outcome
     }
 
@@ -391,6 +421,60 @@ impl Session {
         for info in self.client.take_info_messages() {
             emit(message(&info.message, false));
         }
+    }
+
+    /// Where an Execution left the Session: its open transactions, and
+    /// whether it is still there at all.
+    pub async fn settle(&mut self) -> Settled {
+        match self.open_transactions().await {
+            Ok(open_transactions) => Settled {
+                open_transactions,
+                lost: false,
+            },
+            // The Server rolls back what a lost connection left open.
+            Err(_) if self.is_lost().await => Settled {
+                open_transactions: 0,
+                lost: true,
+            },
+            Err(_) => Settled {
+                open_transactions: i64::from(self.client.has_active_transaction()),
+                lost: false,
+            },
+        }
+    }
+
+    /// The Session's open transactions. A script may leave SET NOEXEC,
+    /// PARSEONLY, FMTONLY or a SHOWPLAN on: the Server then answers without
+    /// running the SELECT, which says nothing about them. Count one then if
+    /// the driver, which the Server tells of every BEGIN, COMMIT and
+    /// ROLLBACK, knows of any.
+    pub async fn open_transactions(&mut self) -> crate::Result<i64> {
+        let counted = self.count_transactions().await?;
+        Ok(counted.unwrap_or_else(|| i64::from(self.client.has_active_transaction())))
+    }
+
+    async fn count_transactions(&mut self) -> crate::Result<Option<i64>> {
+        let rows = self.query("SELECT @@TRANCOUNT").await?;
+        Ok(rows.first().and_then(|row| int(row, 0).ok()))
+    }
+
+    /// Whether the connection is gone for good. The driver reconnects an idle
+    /// Session by itself unless that would lose something (an open
+    /// transaction, a temporary table), and says so at each request; a Server
+    /// that is only unreachable for now gives another error.
+    pub async fn is_lost(&mut self) -> bool {
+        // The first request may only discover the broken connection.
+        for _ in 0..2 {
+            let probe = self.client.execute("SELECT 1".to_string(), ()).await;
+            if !matches!(
+                probe,
+                Err(DriverError::ConnectionClosed(_) | DriverError::SessionNotRecoverable(_))
+            ) {
+                let _ = self.client.close_query().await;
+                return false;
+            }
+        }
+        true
     }
 
     /// Commits or rolls back every open transaction of this Session, nested
@@ -403,8 +487,18 @@ impl Session {
             "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"
         };
         self.query(end).await?;
-        let rows = self.query("SELECT @@TRANCOUNT").await?;
-        Ok(rows.first().and_then(|row| int(row, 0).ok()).unwrap_or(0))
+        if let Some(remaining) = self.count_transactions().await? {
+            return Ok(remaining);
+        }
+        if self.client.has_active_transaction() {
+            // The Session does not run statements (see `open_transactions`),
+            // so nothing was ended: the user asked for it, so turn that off.
+            for setting in NOT_EXECUTING {
+                let _ = self.query(&format!("SET {setting} OFF")).await;
+            }
+            self.query(end).await?;
+        }
+        self.open_transactions().await
     }
 
     /// Makes `database` the current database of this Session.

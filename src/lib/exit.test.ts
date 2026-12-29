@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ ask: vi.fn(), save: vi.fn(), revision: vi.fn(), settle: vi.fn(), shutdown: vi.fn(), flushSettings: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ask: vi.fn(), save: vi.fn(), revision: vi.fn(), settle: vi.fn(), shutdown: vi.fn(), flushSettings: vi.fn(), tabs: [] as { status: string }[] }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: mocks.ask }));
 vi.mock("@/lib/session-restore", () => ({ saveNow: mocks.save, recoveryRevision: mocks.revision }));
 vi.mock("@/lib/management-api", () => ({ management: { shutdown: mocks.shutdown } }));
 vi.mock("@/stores/operations", () => ({ useOperations: { getState: () => ({ running: {} }) } }));
-vi.mock("@/stores/queries", () => ({ useQueries: { getState: () => ({ settleAllTransactions: mocks.settle }) } }));
+vi.mock("@/stores/queries", () => ({ useQueries: { getState: () => ({ tabs: mocks.tabs, settleAllTransactions: mocks.settle }) } }));
 vi.mock("@/stores/settings", () => ({ flushSettings: mocks.flushSettings }));
 import { settleBeforeExit } from "./exit";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.tabs = [];
   mocks.settle.mockResolvedValue(true);
   mocks.save.mockResolvedValue(false);
   mocks.revision.mockReturnValue(0);
@@ -75,5 +76,20 @@ describe("closing with unavailable query tab recovery", () => {
     expect(mocks.ask).toHaveBeenCalledTimes(1);
     expect(mocks.flushSettings).toHaveBeenCalledTimes(1);
     expect(mocks.shutdown).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("closing while a query executes", () => {
+  it("asks first, and leaves the query alone when the user keeps working", async () => {
+    mocks.save.mockResolvedValue(true);
+    mocks.tabs = [{ status: "executing" }, { status: "ready" }];
+    mocks.ask.mockResolvedValue(false);
+    expect(await settleBeforeExit()).toBe(false);
+    expect(mocks.ask).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("1 operation(s) are still running"), expect.anything());
+    expect(mocks.settle).not.toHaveBeenCalled();
+
+    mocks.ask.mockResolvedValue(true);
+    expect(await settleBeforeExit()).toBe(true);
+    expect(mocks.settle).toHaveBeenCalledOnce();
   });
 });

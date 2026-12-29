@@ -3,6 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { toast } from "@/components/ui/basic-toast";
 import { api, errorMessage } from "@/lib/api";
 import { disposeModel, modelText } from "@/lib/editor";
+import { savedDatabase } from "@/lib/tab-context";
 import { useDialogs } from "@/stores/dialogs";
 import { useExplorer } from "@/stores/explorer";
 import { fileName, useQueries } from "@/stores/queries";
@@ -45,7 +46,7 @@ export async function openFile(target?: { connectionId: string; database: string
   if (typeof path !== "string") return;
   try {
     const text = await api.fileRead(path);
-    const database = context?.connectionId === connectionId ? context.database : (active?.database ?? null);
+    const database = context?.connectionId === connectionId ? context.database : (active ? savedDatabase(active) : null);
     await useQueries.getState().open(connectionId, database, { text, filePath: path });
   } catch (error) {
     toast.error(`Could not open ${fileName(path)}`, { description: errorMessage(error) });

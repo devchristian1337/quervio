@@ -30,6 +30,7 @@ every historical distribution or with Windows-only certificate operations.
 - Privacy policy: [PRIVACY.md](PRIVACY.md)
 - Domain language: [GLOSSARY.md](GLOSSARY.md)
 - Architecture decisions: [docs/adr](docs/adr)
+- States, invariants and transitions: [docs/state-machines.md](docs/state-machines.md)
 
 ## Layout
 
@@ -59,6 +60,13 @@ a separate metadata connection, keeping SQL password context only in Rust memory
 until the tab closes. It does not run discovery queries on the query Session.
 Closing a tab while it connects also closes any Session that finishes opening
 after the tab has gone; an automatic Execution is skipped in that case.
+
+Closing a tab while it executes cancels the Execution, waits up to ten seconds for
+it to stop, and then asks about any transaction it left open. Closing Quervio asks
+first when queries are still running. When the connection is lost together with an
+open transaction or a temporary table, the tab becomes disconnected: its SQL and
+results stay, and a new tab is needed to continue. Execute waits for a database
+chosen just before, and does not run the script if that switch fails.
 
 Connection tests belong to the dialog values and opening that requested them.
 Changing the fields clears the result; late responses from previous tests or a

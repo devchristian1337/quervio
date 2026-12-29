@@ -133,19 +133,27 @@ export function fileName(path: string) {
 
 /** Commits or rolls back the tabs' transactions; false (with a toast) if any fails. */
 async function endTransactions(tabs: QueryTab[], commit: boolean) {
+  let lost = 0;
   for (const tab of tabs) {
     try {
-      const remaining = await api.endTransactions(tab.id, commit);
+      const { remaining, sessionClosed } = await api.endTransactions(tab.id, commit);
+      const closed = sessionClosed ? { status: "disconnected" as const, error: sessionClosed } : {};
       useQueries.setState((s) => ({
-        tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, openTransactions: remaining } : t)),
+        tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, openTransactions: remaining, ...closed } : t)),
       }));
+      if (sessionClosed) {
+        // The Server has rolled back already: only a Commit did not get its way.
+        if (commit) throw new Error(sessionClosed);
+        lost++;
+        continue;
+      }
       if (remaining > 0) throw new Error(`${remaining} transaction(s) are still open`);
     } catch (error) {
       toast.error(`${commit ? "Commit" : "Rollback"} failed in ${tab.title}`, { description: errorMessage(error) });
       return false;
     }
   }
-  toast.success(commit ? "Transactions committed" : "Transactions rolled back");
+  if (lost < tabs.length) toast.success(commit ? "Transactions committed" : "Transactions rolled back");
   return true;
 }
 
@@ -179,6 +187,31 @@ async function readFirstBlocks(id: string, sets: ResultSetSummary[]) {
 
 /** Tabs whose Execute is past its "ready" check and still being prepared. */
 const starting = new Set<string>();
+/** The Execution of each tab, until its tab has settled on the outcome. */
+const running = new Map<string, Promise<void>>();
+/** The database switches of each tab still under way: whether the last one worked. */
+const switching = new Map<string, Promise<boolean>>();
+/** How long closing waits for a cancelled Execution to stop. */
+const STOP_TIMEOUT_MS = 10_000;
+
+/**
+ * Cancels a tab's Execution and waits for it: only then are its open
+ * transactions known, and its Session free to end them. False when the
+ * Server does not confirm in time.
+ */
+async function stopExecution(id: string): Promise<boolean> {
+  const run = running.get(id);
+  if (!run) return true;
+  void api.cancelQuery(id).catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = await Promise.race([
+    run.then(() => true),
+    new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), STOP_TIMEOUT_MS); }),
+  ]);
+  clearTimeout(timer);
+  return stopped;
+}
+
 /** Monotonic per-tab revision for USE database calls so stale responses cannot overwrite newer ones. */
 const databaseSwitchRevision = new Map<string, number>();
 
@@ -349,6 +382,7 @@ export const useQueries = create<QueriesState>((set, get) => {
         get().activeId === id ? (remaining[Math.min(index, remaining.length - 1)]?.id ?? null) : get().activeId;
       set({ tabs: remaining, activeId });
       databaseSwitchRevision.delete(id);
+      running.delete(id);
       forgetFirstBlocks(id);
       await api.closeQuery(id);
     },
@@ -360,14 +394,24 @@ export const useQueries = create<QueriesState>((set, get) => {
     setSqlcmdMode: (id, sqlcmdMode) => patch(id, { sqlcmdMode, planMode: "none" }),
 
     execute: async (id, script) => {
-      const tab = get().tabs.find((t) => t.id === id);
+      let tab = get().tabs.find((t) => t.id === id);
       if (!tab || tab.status !== "ready" || script.text.trim() === "") return;
       // The checks below await the backend and dialogs while the tab is still
       // "ready": a second Execute meanwhile must not start another run.
       if (starting.has(id)) return;
       starting.add(id);
       let prepared: Prepared | null;
+      let settled = () => {};
       try {
+        // After a database chosen just before: the script runs where the
+        // picker says, or not at all if the switch failed.
+        const switched = switching.get(id);
+        if (switched && !(await switched)) {
+          if (get().tabs.some((t) => t.id === id)) toast.error("The script was not run", { description: "Its database could not be selected." });
+          return;
+        }
+        tab = get().tabs.find((t) => t.id === id);
+        if (!tab) return;
         const pending = prepareExecution(tab, script);
         prepared = pending instanceof Promise ? await pending : pending;
         // The tab may have closed while awaiting checkScript, sqlcmdPrepare or confirmation dialogs.
@@ -377,14 +421,15 @@ export const useQueries = create<QueriesState>((set, get) => {
         }
         // Executing from here on, before another Execute can see "ready".
         if (prepared) {
-          bumpDatabaseSwitchRevision(id);
           patch(id, { status: "executing", longRunning: false, error: null });
+          running.set(id, new Promise((resolve) => { settled = resolve; }));
         }
       } finally {
         starting.delete(id);
       }
       if (!prepared) return;
       const { allowDestructive, sqlcmdToken } = prepared;
+      const { sqlcmdMode, planMode = "none" } = tab;
       // A quick Execution replaces the last output in one step, with its
       // grids' first rows already read: nothing in between is drawn. Past
       // LONG_RUN_MS the UI shows it running and its output streams in.
@@ -490,7 +535,8 @@ export const useQueries = create<QueriesState>((set, get) => {
             break;
           }
           case "finished":
-            if(event.outcome==="succeeded" && (tab.sqlcmdMode || /^\s*(CREATE|ALTER|DROP)\b/im.test(script.text))) invalidateCatalog();
+            // Whatever the outcome: the Batches before an error have run.
+            if (sqlcmdMode || /^\s*(CREATE|ALTER|DROP)\b/im.test(script.text)) invalidateCatalog();
             output((t) => ({
               outcome: event.outcome,
               elapsedMs: event.elapsedMs,
@@ -512,7 +558,7 @@ export const useQueries = create<QueriesState>((set, get) => {
       };
       try {
         if (sqlcmdToken) await api.sqlcmdExecute(id, sqlcmdToken, allowDestructive, executeOptions(), channel);
-        else await api.executeQuery(id, script.text, script.baseLine, { ...executeOptions(), planMode: tab.planMode ?? "none" }, allowDestructive, channel);
+        else await api.executeQuery(id, script.text, script.baseLine, { ...executeOptions(), planMode }, allowDestructive, channel);
       } catch (error) {
         flushMessages();
         output((t) => ({
@@ -528,6 +574,8 @@ export const useQueries = create<QueriesState>((set, get) => {
         if (staged && get().tabs.some((t) => t.id === id)) await readFirstBlocks(id, staged.resultSets ?? []);
         show();
         patch(id, (t) => ({ status: t.status === "executing" ? "ready" : t.status, longRunning: false }));
+        running.delete(id);
+        settled();
       }
     },
 
@@ -539,22 +587,40 @@ export const useQueries = create<QueriesState>((set, get) => {
       // Not while an Execution is being prepared or running, even before it shows itself running.
       if (starting.has(id) || get().tabs.find((t) => t.id === id)?.status !== "ready") return;
       const revision = bumpDatabaseSwitchRevision(id);
-      try {
-        const current = await api.useDatabase(id, database);
-        if (databaseSwitchRevision.get(id) === revision && get().tabs.some((t) => t.id === id)) {
-          patch(id, { database: current });
+      const run = (async () => {
+        try {
+          const current = await api.useDatabase(id, database);
+          if (databaseSwitchRevision.get(id) === revision && get().tabs.some((t) => t.id === id)) {
+            patch(id, { database: current });
+          }
+          return true;
+        } catch (error) {
+          if (databaseSwitchRevision.get(id) === revision) {
+            toast.error("Could not switch database", { description: errorMessage(error) });
+          }
+          return false;
         }
-      } catch (error) {
-        if (databaseSwitchRevision.get(id) === revision) {
-          toast.error("Could not switch database", { description: errorMessage(error) });
-        }
-      }
+      })();
+      // Execute waits for all of them: the Session takes them one at a time.
+      const pending = Promise.all([switching.get(id), run]).then(([, last]) => last);
+      switching.set(id, pending);
+      void pending.then(() => { if (switching.get(id) === pending) switching.delete(id); });
+      await run;
     },
 
     closeSafely: async (id, canClose = () => true) => {
-      const tab = get().tabs.find((t) => t.id === id);
-      if (!tab) return true;
-      if (tab.openTransactions > 0) {
+      // Again after each step that waits: another Execution may have started.
+      for (;;) {
+        const tab = get().tabs.find((t) => t.id === id);
+        if (!tab) return true;
+        if (running.has(id)) {
+          if (await stopExecution(id)) continue;
+          toast.warning(`${tab.title} was closed while its query was still stopping`, {
+            description: "The Server rolls back what it left open.",
+          });
+          break;
+        }
+        if (!(tab.openTransactions > 0)) break;
         const choice = await useDialogs.getState().confirmTransactions([tab]);
         if (choice === "cancel" || !(await endTransactions([tab], choice === "commit"))) return false;
       }
@@ -564,7 +630,10 @@ export const useQueries = create<QueriesState>((set, get) => {
     },
 
     settleAllTransactions: async () => {
-      const open = get().tabs.filter((t) => t.openTransactions > 0);
+      // One that does not stop in time cannot be asked about its transactions,
+      // and must not hold up the exit: closing its Session ends them.
+      await Promise.all([...running.keys()].map(stopExecution));
+      const open = get().tabs.filter((t) => t.openTransactions > 0 && !running.has(t.id));
       if (open.length === 0) return true;
       const choice = await useDialogs.getState().confirmTransactions(open);
       return choice !== "cancel" && endTransactions(open, choice === "commit");

@@ -24,6 +24,9 @@ pub struct ExplorerState {
     token: tokio::sync::Mutex<Option<(String, u64)>>,
     connections: Mutex<ConnectionStore>,
     secrets: Box<dyn SecretStore>,
+    /// Held while a Saved Connection and its password change, and while they
+    /// are read together: a password is only ever paired with its own server.
+    credentials: Mutex<()>,
     sessions: tokio::sync::Mutex<HashMap<String, SharedSession>>,
     /// Bumped when a Saved Connection is saved or deleted, so a Session opened
     /// with its previous settings is not kept.
@@ -69,6 +72,7 @@ impl ExplorerState {
             token: tokio::sync::Mutex::new(None),
             connections: Mutex::new(ConnectionStore::open(data_dir.join("connections.json"))?),
             secrets: platform_store(data_dir),
+            credentials: Mutex::new(()),
             sessions: tokio::sync::Mutex::new(HashMap::new()),
             revisions: Mutex::new(HashMap::new()),
             tabs: Mutex::new(crate::tabs::TabSnapshots::new(data_dir)),
@@ -100,6 +104,7 @@ impl ExplorerState {
             if connection.id.is_empty() {
                 return Ok(None);
             }
+            let _paired = self.credentials.lock().unwrap_or_else(|e| e.into_inner());
             let saved = self.connections.lock().unwrap().get(&connection.id).ok().cloned();
             let Some(saved) = saved else {
                 return Ok(None);
@@ -124,17 +129,92 @@ impl ExplorerState {
         Ok(Some(token))
     }
 
-    /// The stored password, or the one typed in the dialog when given.
-    pub(crate) fn password(
+    /// Saves a connection and, for SQL logins, the password when one was
+    /// typed: both or, on an error, neither. A failed save that kept the
+    /// connection would come back as a duplicate at the next try, and one that
+    /// kept the old password would send it to the new server.
+    fn store_connection(
         &self,
-        id: &str,
+        connection: SavedConnection,
         typed: Option<String>,
-    ) -> CommandResult<Option<String>> {
-        match typed.filter(|password| !password.is_empty()) {
-            Some(password) => Ok(Some(password)),
-            None if id.is_empty() => Ok(None),
-            None => self.secrets.get(id).map_err(message),
+    ) -> CommandResult<SavedConnection> {
+        let _paired = self.credentials.lock().unwrap_or_else(|e| e.into_inner());
+        let typed = typed.filter(|password| {
+            !password.is_empty() && matches!(connection.authentication, Authentication::Sql { .. })
+        });
+        let previous = self.connections.lock().unwrap().get(&connection.id).ok().cloned();
+        // Only a SQL login has a password: other connections never need the
+        // operating system's store, which on Linux may be missing or locked.
+        let retargeted = previous.as_ref().filter(|previous| {
+            matches!(previous.authentication, Authentication::Sql { .. })
+                && !can_reuse_saved_password(previous, &connection)
+        });
+        // The old password goes first: not even a crash half way may leave it
+        // beside another server.
+        let mut old_password = None;
+        if let Some(previous) = retargeted {
+            old_password = self.secrets.get(&previous.id).map_err(message)?;
+            if old_password.is_some() {
+                if typed.is_none() && matches!(connection.authentication, Authentication::Sql { .. }) {
+                    return Err(REENTER_PASSWORD.into());
+                }
+                self.secrets.delete(&previous.id).map_err(message)?;
+            }
         }
+        let restore_password = |id: &str| {
+            if let Some(password) = &old_password {
+                let _ = self.secrets.set(id, password);
+            }
+        };
+        let saved = match self.connections.lock().unwrap().save(connection) {
+            Ok(saved) => saved,
+            Err(error) => {
+                if let Some(previous) = &previous {
+                    restore_password(&previous.id);
+                }
+                return Err(message(error));
+            }
+        };
+        let Some(password) = typed else {
+            return Ok(saved);
+        };
+        if let Err(error) = self.secrets.set(&saved.id, &password) {
+            let undone = {
+                let mut store = self.connections.lock().unwrap();
+                match &previous {
+                    Some(previous) => store.save(previous.clone()).map(|_| ()),
+                    None => store.remove(&saved.id),
+                }
+            };
+            return Err(match undone {
+                Ok(()) => {
+                    restore_password(&saved.id);
+                    message(error)
+                }
+                Err(undo) => format!("{error} The connection was saved without its password: {undo}"),
+            });
+        }
+        Ok(saved)
+    }
+
+    /// Removes a connection. Once it is gone, a password that cannot be
+    /// deleted is reported but does not bring it back: its id is never used
+    /// again, and a missing keyring must not make the connection permanent.
+    async fn remove_connection(&self, id: &str) -> CommandResult<()> {
+        let forgotten = {
+            let _paired = self.credentials.lock().unwrap_or_else(|e| e.into_inner());
+            let mut store = self.connections.lock().unwrap();
+            let had_password = store
+                .get(id)
+                .is_ok_and(|c| matches!(c.authentication, Authentication::Sql { .. }));
+            store.remove(id).map_err(message)?;
+            drop(store);
+            if had_password { self.secrets.delete(id) } else { Ok(()) }
+        };
+        // After the removal, so a connect in progress cannot read the profile
+        // again and keep an orphaned Session.
+        self.disconnect(id).await;
+        forgotten.map_err(|error| format!("The connection was deleted, but not its saved password. {error}"))
     }
 
     async fn session(&self, id: &str) -> CommandResult<SharedSession> {
@@ -259,16 +339,10 @@ pub fn ssms_import(
             saved.push(store.save(existing).map_err(message)?);
             continue;
         }
-        let created = state
-            .connections
-            .lock()
-            .unwrap()
-            .save(connection.to_saved(pick.environment.unwrap_or(Environment::Production)))
-            .map_err(message)?;
-        if let (Authentication::Sql { .. }, Some(password)) = (&created.authentication, connection.password()) {
-            state.secrets.set(&created.id, &password).map_err(message)?;
-        }
-        saved.push(created);
+        saved.push(state.store_connection(
+            connection.to_saved(pick.environment.unwrap_or(Environment::Production)),
+            connection.password(),
+        )?);
     }
     Ok(saved)
 }
@@ -311,35 +385,7 @@ pub async fn save_connection(
     connection: SavedConnection,
     password: Option<String>,
 ) -> CommandResult<SavedConnection> {
-    let typed = password.filter(|p| !p.is_empty());
-    if typed.is_none()
-        && matches!(connection.authentication, Authentication::Sql { .. })
-        && !connection.id.is_empty()
-    {
-        let existing = state.connections.lock().unwrap().get(&connection.id).ok().cloned();
-        if let Some(existing) = existing {
-            if !can_reuse_saved_password(&existing, &connection)
-                && state.secrets.get(&existing.id).map_err(message)?.is_some()
-            {
-                return Err(REENTER_PASSWORD.into());
-            }
-        }
-    }
-    let saved = state
-        .connections
-        .lock()
-        .unwrap()
-        .save(connection)
-        .map_err(message)?;
-    match (&saved.authentication, typed) {
-        (Authentication::Sql { .. }, Some(password)) => {
-            state.secrets.set(&saved.id, &password).map_err(message)?
-        }
-        (Authentication::Sql { .. }, None) => {}
-        (Authentication::Windows | Authentication::Entra, _) => {
-            state.secrets.delete(&saved.id).map_err(message)?
-        }
-    }
+    let saved = state.store_connection(connection, password)?;
     // Settings may have changed; the next expand reconnects with them.
     state.disconnect(&saved.id).await;
     Ok(saved)
@@ -347,18 +393,7 @@ pub async fn save_connection(
 
 #[tauri::command]
 pub async fn delete_connection(state: State<'_, ExplorerState>, id: String) -> CommandResult<()> {
-    // Remove connection and secret BEFORE disconnecting (bumping revision) so a
-    // concurrent explorer_connect cannot read the soon-to-be-deleted profile and
-    // cache an orphaned Session after disconnect finishes.
-    state
-        .connections
-        .lock()
-        .unwrap()
-        .remove(&id)
-        .map_err(message)?;
-    state.secrets.delete(&id).map_err(message)?;
-    state.disconnect(&id).await;
-    Ok(())
+    state.remove_connection(&id).await
 }
 
 /// Logs in with the dialog's current values without saving anything.
@@ -576,7 +611,7 @@ mod tests {
         assert!(other.name.is_empty());
         assert_eq!(other.encrypt, Encrypt::Mandatory);
         assert!(!other.trust_server_certificate);
-        assert_eq!(state.password(&other.id, None).unwrap(), None);
+        assert_eq!(tauri::async_runtime::block_on(state.credential(&other, None)).unwrap(), None);
 
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -584,6 +619,32 @@ mod tests {
     #[derive(Default)]
     struct MemorySecretStore {
         secrets: Mutex<HashMap<String, String>>,
+        /// Refuses to write, as a locked keyring does.
+        locked: std::sync::atomic::AtomicBool,
+    }
+
+    impl MemorySecretStore {
+        fn check(&self) -> quervio_core::Result<()> {
+            match self.locked.load(std::sync::atomic::Ordering::SeqCst) {
+                true => Err(quervio_core::Error::Secrets("locked".into())),
+                false => Ok(()),
+            }
+        }
+    }
+
+    /// The state's own handle on a store the test keeps too.
+    struct SharedSecrets(Arc<MemorySecretStore>);
+
+    impl SecretStore for SharedSecrets {
+        fn get(&self, id: &str) -> quervio_core::Result<Option<String>> {
+            self.0.get(id)
+        }
+        fn set(&self, id: &str, secret: &str) -> quervio_core::Result<()> {
+            self.0.set(id, secret)
+        }
+        fn delete(&self, id: &str) -> quervio_core::Result<()> {
+            self.0.delete(id)
+        }
     }
 
     impl SecretStore for MemorySecretStore {
@@ -592,6 +653,7 @@ mod tests {
         }
 
         fn set(&self, connection_id: &str, secret: &str) -> quervio_core::Result<()> {
+            self.check()?;
             self.secrets
                 .lock()
                 .unwrap()
@@ -600,6 +662,7 @@ mod tests {
         }
 
         fn delete(&self, connection_id: &str) -> quervio_core::Result<()> {
+            self.check()?;
             self.secrets.lock().unwrap().remove(connection_id);
             Ok(())
         }
@@ -659,6 +722,124 @@ mod tests {
             Some("NewPass!")
         );
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn draft(server: &str) -> SavedConnection {
+        SavedConnection {
+            id: String::new(),
+            name: String::new(),
+            group: None,
+            server: server.into(),
+            authentication: Authentication::Sql { user_name: "sa".into() },
+            default_database: None,
+            environment: Environment::Production,
+            encrypt: Encrypt::Mandatory,
+            trust_server_certificate: false,
+        }
+    }
+
+    fn state_with_secrets() -> (std::path::PathBuf, ExplorerState, Arc<MemorySecretStore>) {
+        let dir = std::env::temp_dir().join(format!("quervio-pair-{}", uuid::Uuid::new_v4()));
+        let mut state = ExplorerState::open(&dir, &dir).unwrap();
+        let secrets = Arc::new(MemorySecretStore::default());
+        state.secrets = Box::new(SharedSecrets(secrets.clone()));
+        (dir, state, secrets)
+    }
+
+    #[test]
+    fn a_connection_whose_password_cannot_be_saved_is_not_saved_and_retries_make_one() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (dir, state, secrets) = state_with_secrets();
+        secrets.locked.store(true, SeqCst);
+        for _ in 0..3 {
+            assert!(state.store_connection(draft("srv01"), Some("one".into())).is_err());
+            assert!(state.connections.lock().unwrap().list().is_empty());
+        }
+        secrets.locked.store(false, SeqCst);
+        let saved = state.store_connection(draft("srv01"), Some("one".into())).unwrap();
+        assert_eq!(state.connections.lock().unwrap().list().len(), 1);
+
+        // Moving it to another server fails the same way: the old server keeps
+        // its password, and the new one never gets it.
+        let mut moved = saved.clone();
+        moved.server = "srv02".into();
+        secrets.locked.store(true, SeqCst);
+        assert!(state.store_connection(moved.clone(), Some("two".into())).is_err());
+        secrets.locked.store(false, SeqCst);
+        assert_eq!(state.connection(&saved.id).unwrap(), saved);
+        assert_eq!(secrets.get(&saved.id).unwrap().as_deref(), Some("one"));
+        assert_eq!(state.store_connection(moved.clone(), None).unwrap_err(), REENTER_PASSWORD);
+
+        state.store_connection(moved.clone(), Some("two".into())).unwrap();
+        assert_eq!(state.connection(&saved.id).unwrap(), moved);
+        assert_eq!(secrets.get(&saved.id).unwrap().as_deref(), Some("two"));
+
+        // Without a password there is nothing to ask the keyring for.
+        moved.authentication = Authentication::Windows;
+        state.store_connection(moved.clone(), None).unwrap();
+        assert_eq!(secrets.get(&saved.id).unwrap(), None);
+        secrets.locked.store(true, SeqCst);
+        moved.name = "Renamed".into();
+        state.store_connection(moved, None).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_write_of_the_connections_keeps_the_old_password() {
+        let (dir, state, secrets) = state_with_secrets();
+        let saved = state.store_connection(draft("srv01"), Some("one".into())).unwrap();
+        // A directory in the file's place: every write fails.
+        std::fs::remove_file(dir.join("connections.json")).unwrap();
+        std::fs::create_dir(dir.join("connections.json")).unwrap();
+        let mut moved = saved.clone();
+        moved.server = "srv02".into();
+        assert!(state.store_connection(moved, Some("two".into())).is_err());
+        assert_eq!(state.connection(&saved.id).unwrap(), saved);
+        assert_eq!(secrets.get(&saved.id).unwrap().as_deref(), Some("one"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn deleting_always_disconnects_and_removes_even_when_the_keyring_is_locked() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (dir, state, secrets) = state_with_secrets();
+        let saved = state.store_connection(draft("srv01"), Some("one".into())).unwrap();
+        let revision = state.revision(&saved.id);
+        secrets.locked.store(true, SeqCst);
+        assert!(state.remove_connection(&saved.id).await.unwrap_err().contains("was deleted"));
+        assert!(state.connections.lock().unwrap().list().is_empty());
+        // A connect that was logging in is not kept.
+        assert!(state.revision(&saved.id) > revision);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reader_never_pairs_a_password_with_another_server() {
+        let (dir, state, _) = state_with_secrets();
+        let state = Arc::new(state);
+        let saved = state.store_connection(draft("srv-a"), Some("password of srv-a".into())).unwrap();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (state, done, id) = (state.clone(), done.clone(), saved.id.clone());
+            std::thread::spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    let connection = state.connection(&id).unwrap();
+                    // An error is fine: the connection changed since it was read.
+                    if let Ok(password) = tauri::async_runtime::block_on(state.credential(&connection, None)) {
+                        assert_eq!(password, Some(format!("password of {}", connection.server)));
+                    }
+                }
+            })
+        };
+        for i in 0..200 {
+            let mut next = saved.clone();
+            next.server = if i % 2 == 0 { "srv-b" } else { "srv-a" }.into();
+            let password = format!("password of {}", next.server);
+            state.store_connection(next, Some(password)).unwrap();
+        }
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        reader.join().unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -111,7 +111,8 @@ async function cached(
     if (entry.revision !== rev || now - entry.loaded >= 60000) metadata.delete(entryKey);
   }
   const data = await management.read(context, resource);
-  metadata.set(key, { loaded: Date.now(), data, revision: metadataRevision() });
+  // As of when it was asked for: a schema change meanwhile makes it stale.
+  metadata.set(key, { loaded: Date.now(), data, revision: rev });
   return data;
 }
 // The editor opens each tab's model at Uri.parse(tab id), which reads the

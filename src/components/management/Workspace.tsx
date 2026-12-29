@@ -10,6 +10,7 @@ import { useCommandPalette } from "@/stores/dialogs";
 import { useShortcutLabel } from "@/lib/commands";
 import { focusEditor } from "@/lib/editor";
 import { useConnections } from "@/stores/connections";
+import { savedDatabase } from "@/lib/tab-context";
 import { useQueries } from "@/stores/queries";
 import { useExplorer } from "@/stores/explorer";
 import {
@@ -113,7 +114,10 @@ export function Workspace() {
     // Primitives of the active Query Tab only: streamed output patches the
     // tabs list many times a second, and this whole screen need not follow it.
     activeConnectionId = useQueries((s) => s.tabs.find((t) => t.id === s.activeId)?.connectionId ?? null),
-    activeDatabase = useQueries((s) => s.tabs.find((t) => t.id === s.activeId)?.database ?? null);
+    activeDatabase = useQueries((s) => {
+      const active = s.tabs.find((t) => t.id === s.activeId);
+      return active ? savedDatabase(active) : null;
+    });
   const context =
     explorer ??
     (activeConnectionId !== null

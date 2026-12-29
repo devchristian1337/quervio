@@ -133,7 +133,8 @@ pub async fn run(
         connection.default_database = Some(db);
     }
     let password = match connection.authentication {
-        quervio_core::connection::Authentication::Sql { .. } => explorer.password(id, None)?,
+        // Checked against the connection read above, should it change meanwhile.
+        quervio_core::connection::Authentication::Sql { .. } => explorer.credential(&connection, None).await?,
         _ => None,
     };
     let input = json!({"connection":connection,"password":password,"action":request.action,"arguments":request.arguments,"confirmed":request.confirmed});

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use quervio_core::connection::{Authentication, Environment, SavedConnection};
-use quervio_core::execution::{CancelToken, ExecutionEvent, Outcome};
+use quervio_core::execution::{CancelToken, ExecutionEvent, Outcome, SESSION_LOST};
 use quervio_core::results::{CellValue, ResultLimits, SharedResults, SortDirection};
 use quervio_core::session::{ServerInfo, Session};
 use tauri::State;
@@ -65,6 +65,7 @@ pub struct QueryState {
 const PREVIEW_CHARS: usize = 500;
 
 const GONE: &str = "that result set no longer exists";
+const NOT_CONNECTED: &str = "this Query Tab is not connected";
 
 /// What `query_execute` sends: an Execution Event, or several Messages and
 /// row counts in one.
@@ -276,7 +277,7 @@ pub async fn result_export_file(
     path: std::path::PathBuf,
     format: String,
 ) -> CommandResult<()> {
-    let results = state.results(&tab_id);
+    let results = state.results(&tab_id)?;
     let bridge = if format == "xlsx" {
         Some(
             crate::management::bridge_path(&app)
@@ -511,9 +512,9 @@ pub async fn query_sqlcmd_execute(
     if pending.tab_id != tab_id || pending.created.elapsed() >= SQLCMD_PREVIEW_LIFETIME {
         return Err("SQLCMD preview does not match this Query Tab or has expired.".into());
     }
-    let session = state.session(&tab_id).await?;
+    let run = state.start(&tab_id, options.timeout_seconds).await?;
     if pending.revision != state.revision(&tab_id)
-        || Arc::as_ptr(&session) as usize != pending.session_ptr
+        || Arc::as_ptr(&run.session) as usize != pending.session_ptr
     {
         return Err("SQLCMD preview no longer matches this Query Tab's Session. Prepare it again.".into());
     }
@@ -524,26 +525,12 @@ pub async fn query_sqlcmd_execute(
         return Err(UNCONFIRMED.into());
     }
     let script = pending.script;
-    let cancel = CancelToken::new();
-    {
-        let mut running = state.running.lock().unwrap();
-        if running.contains_key(&tab_id) {
-            return Err("This Query Tab is already executing.".into());
-        }
-        running.insert(tab_id.clone(), cancel.clone());
-    }
-    let timer = (options.timeout_seconds > 0).then(|| {
-        let cancel = cancel.clone();
-        let timeout = options.timeout_seconds;
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(timeout)).await;
-            cancel.time_out();
-        })
-    });
+    let cancel = run.registration.cancel.clone();
     let started = std::time::Instant::now();
-    let results = state.results(&tab_id);
+    let results = run.results.clone();
     results.write().unwrap().clear();
-    let mut active = session.lock().await;
+    let mut active = run.session.lock().await;
+    let mut lost = false;
     let mut outcome = Outcome::Succeeded;
     let mut exit_on_error = false;
     let mut output: Option<std::io::BufWriter<std::fs::File>> = None;
@@ -584,6 +571,11 @@ pub async fn query_sqlcmd_execute(
                                     }
                                     match &event {
                                         ExecutionEvent::Finished { .. } => return,
+                                        // Told once, after the final Finished.
+                                        ExecutionEvent::SessionClosed { .. } => {
+                                            lost = true;
+                                            return;
+                                        }
                                         ExecutionEvent::Message { text, is_error, .. } => {
                                             let writer = if *is_error {
                                                 errors.as_mut().or(output.as_mut())
@@ -624,7 +616,7 @@ pub async fn query_sqlcmd_execute(
                         }
                         if current == Outcome::Failed {
                             outcome = current;
-                            if exit_on_error {
+                            if exit_on_error || lost {
                                 break 'steps;
                             }
                         }
@@ -731,11 +723,7 @@ pub async fn query_sqlcmd_execute(
                     timeout,
                 } => {
                     // A target switch closes the old connection, exactly as :connect specifies.
-                    let rows = active
-                        .query_table("SELECT @@TRANCOUNT", 1)
-                        .await
-                        .map_err(message)?;
-                    if rows.rows.first().and_then(|r| r[0].as_deref()) != Some("0") {
+                    if active.open_transactions().await.map_err(message)? != 0 {
                         return Err(
                             "End the open transaction before SQLCMD :connect changes servers."
                                 .into(),
@@ -757,25 +745,27 @@ pub async fn query_sqlcmd_execute(
                     let target = SessionTarget::new(connection.clone(), password.clone());
                     let opening=Session::open_with_timeout(&connection,password,"Quervio - SQLCMD",timeout);
                     let cancelled=async{loop{if cancel.is_cancelled(){break;}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};
-                    let next=tokio::select!{next=opening=>next.map_err(message)?,_=cancelled=>{outcome=Outcome::Cancelled;let _=on_event.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;}};
-                    if state.revision(&tab_id) != revision {
+                    let mut next=tokio::select!{next=opening=>next.map_err(message)?,_=cancelled=>{outcome=Outcome::Cancelled;let _=on_event.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;}};
+                    // Everything that can fail comes before the switch: the tab
+                    // is on one server or the other, never on the new one under
+                    // the old one's name and Environment.
+                    let info = match next.server_info().await {
+                        Ok(info) => info,
+                        Err(error) => {
+                            let _ = next.close().await;
+                            return Err(message(error));
+                        }
+                    };
+                    if !state
+                        .switch_target(&tab_id, revision, target, Some(connection.environment))
+                        .await
+                    {
                         let _ = next.close().await;
                         outcome = Outcome::Cancelled;
                         break 'steps;
                     }
                     *active = next;
-                    state
-                        .connections
-                        .lock()
-                        .unwrap()
-                        .insert(tab_id.clone(), target);
-                    let info=active.server_info().await.map_err(message)?;
                     let _=on_event.send(ExecutionEvent::SessionChanged{server:info,connection_id:known_target.then_some(connection.id.clone()),connection_name:connection.display_name().to_string()});
-                    state
-                        .environments
-                        .lock()
-                        .unwrap()
-                        .insert(tab_id.clone(), connection.environment);
                     let _ = on_event.send(sqlcmd_message(
                         "SQLCMD changed the server for this Query Tab.".into(),
                         false,
@@ -796,28 +786,49 @@ pub async fn query_sqlcmd_execute(
         outcome = Outcome::Failed;
         let _ = on_event.send(sqlcmd_message(error, true));
     }
-    let transactions = active
-        .query_table("SELECT @@TRANCOUNT", 1)
-        .await
-        .ok()
-        .and_then(|t| {
-            t.rows
-                .first()
-                .and_then(|r| r[0].as_deref())
-                .and_then(|n| n.parse().ok())
-        })
-        .unwrap_or(0);
+    let settled = active.settle().await;
     let _ = on_event.send(ExecutionEvent::Finished {
         outcome,
         elapsed_ms: started.elapsed().as_millis() as u64,
         database: active.database().to_string(),
-        open_transactions: transactions,
+        open_transactions: settled.open_transactions,
     });
-    if let Some(timer) = timer {
-        timer.abort();
+    drop(active);
+    if settled.lost {
+        state.drop_session(&tab_id).await;
+        let _ = on_event.send(ExecutionEvent::SessionClosed {
+            reason: SESSION_LOST.into(),
+        });
     }
-    state.running.lock().unwrap().remove(&tab_id);
     Ok(outcome)
+}
+
+/// Lists an Execution as the running one of its tab, for Cancel and the
+/// tab's closing to reach, until dropped. Its timeout stops with it.
+struct Registration<'a> {
+    state: &'a QueryState,
+    tab_id: String,
+    cancel: CancelToken,
+    timer: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Some(timer) = &self.timer {
+            timer.abort();
+        }
+        let mut running = self.state.running.lock().unwrap();
+        if running.get(&self.tab_id).is_some_and(|current| current.same(&self.cancel)) {
+            running.remove(&self.tab_id);
+        }
+    }
+}
+
+/// What an Execution works with, taken from its tab in one step.
+struct Run<'a> {
+    session: Arc<tokio::sync::Mutex<Session>>,
+    results: SharedResults,
+    registration: Registration<'a>,
 }
 
 impl QueryState {
@@ -832,20 +843,94 @@ impl QueryState {
         *entry
     }
 
+    /// Forgets a tab whole: its Session, and the output it kept.
     async fn clear_tab(&self, tab_id: &str) -> Option<Arc<tokio::sync::Mutex<Session>>> {
         let mut sessions = self.sessions.lock().await;
+        if let Some(cancel) = self.running.lock().unwrap().remove(tab_id) {
+            cancel.cancel();
+        }
+        self.results.lock().unwrap().remove(tab_id);
+        self.forget_session(&mut sessions, tab_id)
+    }
+
+    /// Forgets a lost Session. Its Result Sets stay: the tab still shows them.
+    async fn drop_session(&self, tab_id: &str) {
+        let mut sessions = self.sessions.lock().await;
+        self.forget_session(&mut sessions, tab_id);
+    }
+
+    fn forget_session(
+        &self,
+        sessions: &mut HashMap<String, Arc<tokio::sync::Mutex<Session>>>,
+        tab_id: &str,
+    ) -> Option<Arc<tokio::sync::Mutex<Session>>> {
         self.bump_revision(tab_id);
         self.connections.lock().unwrap().remove(tab_id);
         self.sqlcmd
             .lock()
             .unwrap()
             .retain(|_, entry| entry.tab_id != tab_id);
-        if let Some(cancel) = self.running.lock().unwrap().remove(tab_id) {
-            cancel.cancel();
-        }
-        self.results.lock().unwrap().remove(tab_id);
         self.environments.lock().unwrap().remove(tab_id);
         sessions.remove(tab_id)
+    }
+
+    /// Records the server a tab's Session is about to move to, and its
+    /// Environment when that changes too. False when the tab was closed (its
+    /// revision moved on): nothing is recorded, and the new Session must be
+    /// closed. Under the lock `clear_tab` takes, so neither can miss the other.
+    async fn switch_target(
+        &self,
+        tab_id: &str,
+        revision: u64,
+        target: SessionTarget,
+        environment: Option<Environment>,
+    ) -> bool {
+        let _sessions = self.sessions.lock().await;
+        if self.revision(tab_id) != revision {
+            return false;
+        }
+        self.connections.lock().unwrap().insert(tab_id.to_string(), target);
+        if let Some(environment) = environment {
+            self.environments.lock().unwrap().insert(tab_id.to_string(), environment);
+        }
+        true
+    }
+
+    /// Starts an Execution. The Session is looked up and the Execution listed
+    /// under one lock, so a tab closing meanwhile either has no Session here
+    /// or finds the Execution to cancel.
+    async fn start(&self, tab_id: &str, timeout_seconds: u64) -> CommandResult<Run<'_>> {
+        let sessions = self.sessions.lock().await;
+        let session = sessions.get(tab_id).cloned().ok_or(NOT_CONNECTED)?;
+        let registration = self.register(tab_id, timeout_seconds)?;
+        let results = self
+            .results
+            .lock()
+            .unwrap()
+            .entry(tab_id.to_string())
+            .or_default()
+            .clone();
+        Ok(Run { session, results, registration })
+    }
+
+    fn register(&self, tab_id: &str, timeout_seconds: u64) -> CommandResult<Registration<'_>> {
+        let cancel = CancelToken::new();
+        {
+            let mut running = self.running.lock().unwrap();
+            if running.contains_key(tab_id) {
+                return Err("this Query Tab is already executing".into());
+            }
+            running.insert(tab_id.to_string(), cancel.clone());
+        }
+        // The execution timeout cancels the query, as SSMS does.
+        let timer = (timeout_seconds > 0).then(|| {
+            let cancel = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(timeout_seconds)).await;
+                cancel.time_out();
+            })
+        });
+        Ok(Registration { state: self, tab_id: tab_id.to_string(), cancel, timer })
     }
 
     async fn session(&self, tab_id: &str) -> CommandResult<Arc<tokio::sync::Mutex<Session>>> {
@@ -854,16 +939,13 @@ impl QueryState {
             .await
             .get(tab_id)
             .cloned()
-            .ok_or_else(|| "this Query Tab is not connected".to_string())
+            .ok_or_else(|| NOT_CONNECTED.to_string())
     }
 
-    fn results(&self, tab_id: &str) -> SharedResults {
-        self.results
-            .lock()
-            .unwrap()
-            .entry(tab_id.to_string())
-            .or_default()
-            .clone()
+    /// The Result Sets a tab keeps. A late read never brings back the entry of
+    /// a tab that was closed: only `start` makes one.
+    fn results(&self, tab_id: &str) -> CommandResult<SharedResults> {
+        self.results.lock().unwrap().get(tab_id).cloned().ok_or_else(|| GONE.to_string())
     }
 
     /// Runs `read` on Result Set `set` of a tab, if it exists.
@@ -873,7 +955,7 @@ impl QueryState {
         set: usize,
         read: impl FnOnce(&quervio_core::results::ResultSet) -> T,
     ) -> CommandResult<T> {
-        let results = self.results(tab_id);
+        let results = self.results(tab_id)?;
         let sets = results.read().unwrap();
         let set = sets.get(set).ok_or(GONE)?;
         Ok(read(set))
@@ -888,7 +970,7 @@ impl QueryState {
         set: usize,
         read: impl FnOnce(&quervio_core::results::ResultSet) -> T + Send + 'static,
     ) -> CommandResult<T> {
-        let results = self.results(tab_id);
+        let results = self.results(tab_id)?;
         tokio::task::spawn_blocking(move || {
             let sets = results.read().unwrap();
             let set = sets.get(set).ok_or(GONE)?;
@@ -1013,59 +1095,33 @@ pub async fn query_execute(
     {
         return Err(UNCONFIRMED.into());
     }
-    let session = state.session(&tab_id).await?;
-    let results = state.results(&tab_id);
-    let cancel = CancelToken::new();
-    {
-        let mut running = state.running.lock().unwrap();
-        if running.contains_key(&tab_id) {
-            return Err("this Query Tab is already executing".into());
-        }
-        running.insert(tab_id.clone(), cancel.clone());
+    if options.plan_mode == "estimated" && script.to_ascii_uppercase().contains("SHOWPLAN_") {
+        return Err(
+            "Remove explicit SHOWPLAN settings before requesting an estimated plan.".into(),
+        );
     }
-    // The execution timeout cancels the query, as SSMS does.
-    let timer = (options.timeout_seconds > 0).then(|| {
-        let cancel = cancel.clone();
-        let seconds = options.timeout_seconds;
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
-            cancel.time_out();
-        })
-    });
-    let mut active = session.lock().await;
+    let run = state.start(&tab_id, options.timeout_seconds).await?;
+    let mut active = run.session.lock().await;
     let plan_setup = match options.plan_mode.as_str() {
         "estimated" => Some(("SET SHOWPLAN_XML ON", "SET SHOWPLAN_XML OFF")),
         "actual" => Some(("SET STATISTICS XML ON", "SET STATISTICS XML OFF")),
         _ => None,
     };
     if let Some((setup, _)) = plan_setup {
-        if options.plan_mode == "estimated" && script.to_ascii_uppercase().contains("SHOWPLAN_") {
-            state.running.lock().unwrap().remove(&tab_id);
-            if let Some(timer) = timer {
-                timer.abort();
-            }
-            return Err(
-                "Remove explicit SHOWPLAN settings before requesting an estimated plan.".into(),
-            );
-        }
-        if let Err(error) = active.command(setup).await {
-            state.running.lock().unwrap().remove(&tab_id);
-            if let Some(timer) = timer {
-                timer.abort();
-            }
-            return Err(message(error));
-        }
+        active.command(setup).await.map_err(message)?;
     }
+    let mut lost = false;
     let mut finished = None;
     let (events, forwarder) = forward_events(on_event.clone());
     let outcome = active
         .execute(
             &script,
             base_line,
-            &cancel,
-            &results,
+            &run.registration.cancel,
+            &run.results,
             options.limits(),
             |event| {
+                lost |= matches!(&event, ExecutionEvent::SessionClosed { .. });
                 // The tab may have been closed meanwhile; nothing to deliver to.
                 if plan_setup.is_some() && matches!(&event, ExecutionEvent::Finished { .. }) {
                     finished = Some(event);
@@ -1079,6 +1135,16 @@ pub async fn query_execute(
     // and before the command returns.
     drop(events);
     let _ = forwarder.await;
+    if lost {
+        // The page knows already. There is no plan setting left to restore,
+        // but it still waits for the end of the Execution.
+        if let Some(event) = finished {
+            let _ = on_event.send(Delivery::Event(event));
+        }
+        drop(active);
+        state.drop_session(&tab_id).await;
+        return Ok(outcome);
+    }
     let restored = if let Some((_, restore)) = plan_setup {
         active.command(restore).await.map_err(message)
     } else {
@@ -1086,32 +1152,14 @@ pub async fn query_execute(
     };
     if restored.is_ok() {
         if let Some(mut event) = finished {
-            let transactions = active
-                .query_table("SELECT @@TRANCOUNT", 1)
-                .await
-                .map_err(message);
-            if let (
-                Ok(table),
-                ExecutionEvent::Finished {
-                    open_transactions, ..
-                },
-            ) = (transactions, &mut event)
-            {
-                *open_transactions = table
-                    .rows
-                    .first()
-                    .and_then(|row| row[0].as_deref())
-                    .and_then(|n| n.parse().ok())
-                    .unwrap_or(0);
+            // Counted again: the plan setting may have hidden them.
+            if let ExecutionEvent::Finished { open_transactions, .. } = &mut event {
+                *open_transactions = active.settle().await.open_transactions;
             }
             let _ = on_event.send(Delivery::Event(event));
         }
     }
     drop(active);
-    if let Some(timer) = timer {
-        timer.abort();
-    }
-    state.running.lock().unwrap().remove(&tab_id);
     if let Err(error) = restored {
         let closed = state.clear_tab(&tab_id).await;
         drop(closed);
@@ -1258,7 +1306,7 @@ pub async fn result_sort(
     column: Option<usize>,
     direction: SortDirection,
 ) -> CommandResult<()> {
-    let results = state.results(&tab_id);
+    let results = state.results(&tab_id)?;
     tokio::task::spawn_blocking(move || -> CommandResult<()> {
         // Computed under the read lock, so a later Result Set of the same
         // Execution can still stream in; only installing it needs the write lock.
@@ -1376,7 +1424,7 @@ pub async fn query_use_database(
     let mut session = session.lock().await;
     let engine = session
         .query_table(
-            "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int),@@TRANCOUNT",
+            "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)",
             1,
         )
         .await
@@ -1384,7 +1432,7 @@ pub async fn query_use_database(
     if engine.rows.first().and_then(|row| row[0].as_deref()) == Some("5")
         && session.database() != database
     {
-        if engine.rows.first().and_then(|row| row[1].as_deref()) != Some("0") {
+        if session.open_transactions().await.map_err(message)? != 0 {
             return Err("End the transaction before switching Azure SQL databases.".into());
         }
         let revision = state.revision(&tab_id);
@@ -1400,33 +1448,44 @@ pub async fn query_use_database(
         let next = Session::open(&target.connection, credential, APPLICATION_NAME)
             .await
             .map_err(message)?;
-        if state.revision(&tab_id) != revision {
+        if !state.switch_target(&tab_id, revision, target, None).await {
             let _ = next.close().await;
             return Err("This Query Tab was closed while switching databases.".into());
         }
         *session = next;
-        state
-            .connections
-            .lock()
-            .unwrap()
-            .insert(tab_id.clone(), target);
         return Ok(database);
     }
     session.use_database(&database).await.map_err(message)?;
     Ok(session.database().to_string())
 }
 
-/// Commits or rolls back every open transaction of the Query Tab's Session;
-/// returns how many remain.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EndedTransactions {
+    remaining: i64,
+    /// Set when the connection turned out to be lost: the Server had already
+    /// rolled the transactions back, and the tab has no Session any more.
+    session_closed: Option<&'static str>,
+}
+
+/// Commits or rolls back every open transaction of the Query Tab's Session.
 #[tauri::command]
 pub async fn query_end_transactions(
     state: State<'_, QueryState>,
     tab_id: String,
     commit: bool,
-) -> CommandResult<i64> {
-    let session = state.session(&tab_id).await?;
-    let mut session = session.lock().await;
-    session.end_transactions(commit).await.map_err(message)
+) -> CommandResult<EndedTransactions> {
+    let shared = state.session(&tab_id).await?;
+    let mut session = shared.lock().await;
+    match session.end_transactions(commit).await {
+        Ok(remaining) => Ok(EndedTransactions { remaining, session_closed: None }),
+        Err(_) if session.is_lost().await => {
+            drop(session);
+            state.drop_session(&tab_id).await;
+            Ok(EndedTransactions { remaining: 0, session_closed: Some(SESSION_LOST) })
+        }
+        Err(error) => Err(message(error)),
+    }
 }
 
 #[cfg(test)]
@@ -1656,6 +1715,76 @@ mod tests {
         assert!(state.revision("tab-1") > rev0);
         assert!(state.environments.lock().unwrap().is_empty());
         assert!(state.sqlcmd.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_execution_is_listed_until_it_ends_and_never_unlists_another() {
+        let state = QueryState::default();
+        let first = state.register("tab-1", 3600).unwrap();
+        assert!(state.register("tab-1", 0).is_err());
+        // Closing the tab cancels it and takes it off the list at once.
+        let _ = state.clear_tab("tab-1").await;
+        assert!(first.cancel.is_cancelled() && !first.cancel.is_timed_out());
+        let second = state.register("tab-1", 0).unwrap();
+        drop(first);
+        assert!(state.running.lock().unwrap()["tab-1"].same(&second.cancel));
+        // However it ends (here, unwinding), the tab can execute again.
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _held = second;
+            panic!("an Execution that unwinds");
+        }));
+        assert!(unwound.is_err());
+        assert!(state.running.lock().unwrap().is_empty());
+        assert!(state.start("tab-1", 0).await.is_err());
+        assert!(state.running.lock().unwrap().is_empty());
+    }
+
+    fn target(server: &str) -> SessionTarget {
+        SessionTarget {
+            connection: SavedConnection {
+                id: String::new(),
+                name: String::new(),
+                group: None,
+                server: server.into(),
+                authentication: Authentication::Sql { user_name: "sa".into() },
+                default_database: None,
+                environment: Environment::Production,
+                encrypt: quervio_core::connection::Encrypt::Mandatory,
+                trust_server_certificate: false,
+            },
+            password: Some("secret".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tab_changes_server_and_environment_together_and_never_once_closed() {
+        let state = QueryState::default();
+        state.connections.lock().unwrap().insert("tab-1".into(), target("dev"));
+        state.environments.lock().unwrap().insert("tab-1".into(), Environment::Development);
+        let revision = state.revision("tab-1");
+        assert!(state.switch_target("tab-1", revision, target("prod"), Some(Environment::Production)).await);
+        assert_eq!(state.connections.lock().unwrap()["tab-1"].connection.server, "prod");
+        assert_eq!(state.environments.lock().unwrap()["tab-1"], Environment::Production);
+
+        // The tab closes while the next :connect logs in: its password must
+        // not outlive it.
+        let revision = state.revision("tab-1");
+        let _ = state.clear_tab("tab-1").await;
+        assert!(!state.switch_target("tab-1", revision, target("prod"), Some(Environment::Production)).await);
+        assert!(state.connections.lock().unwrap().is_empty());
+        assert!(state.environments.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn late_reads_do_not_bring_back_a_closed_tab_and_a_lost_session_keeps_its_results() {
+        let state = QueryState::default();
+        state.results.lock().unwrap().insert("tab-1".into(), Default::default());
+        state.drop_session("tab-1").await;
+        assert!(state.results.lock().unwrap().contains_key("tab-1"));
+        let _ = state.clear_tab("tab-1").await;
+        assert!(state.with_set("tab-1", 0, |_| ()).is_err());
+        assert!(state.read_set("tab-1", 0, |_| ()).await.is_err());
+        assert!(state.results.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -142,6 +142,8 @@ export function SsmsImportDialog() {
       );
       setOpen(false);
     } catch (failure) {
+      // Those before the one that failed are saved: a second try must not add them again.
+      await reload().catch(() => {});
       toast.error("Import failed", { description: errorMessage(failure) });
     } finally {
       setImporting(false);

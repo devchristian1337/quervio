@@ -65,6 +65,21 @@ describe("query tab recovery", () => {
     expect(JSON.parse(mocks.save.mock.calls[1][0]).tabs[0].text).toBe("SELECT 2;");
   });
 
+  it("does not pair the database of a :connect server with the tab's Saved Connection", async () => {
+    const session = await import("./session-restore");
+    await session.restoreTabs();
+    mocks.state = {
+      tabs: [
+        { ...savedTab(), id: "q", initialText: "", database: "OnlyOnTheOtherServer", metadataAvailable: false },
+        { ...savedTab(), id: "r", initialText: "", database: "Sales" },
+      ],
+      activeId: "q",
+    };
+    await session.saveNow();
+    const saved = JSON.parse(mocks.save.mock.calls[0][0]).tabs;
+    expect(saved.map((tab: { database: string | null }) => tab.database)).toEqual([null, "Sales"]);
+  });
+
   it("keeps unsaved SQL even when its Saved Connection was removed", async () => {
     mocks.load.mockResolvedValue(loaded([savedTab("removed")]));
     const session = await import("./session-restore");

@@ -177,8 +177,9 @@ export const api = {
   formatSql: (batches: string[], style: FormatStyle) => invoke<LaidOut[]>("format_sql", { batches, style }),
   checkScript: (script: string, baseLine: number) => invoke<ScriptCheck>("query_check", { script, baseLine }),
   useDatabase: (tabId: string, database: string) => invoke<string>("query_use_database", { tabId, database }),
+  /** `sessionClosed`: the connection was lost, so the Server had rolled back already. */
   endTransactions: (tabId: string, commit: boolean) =>
-    invoke<number>("query_end_transactions", { tabId, commit }),
+    invoke<{ remaining: number; sessionClosed: string | null }>("query_end_transactions", { tabId, commit }),
 };
 
 /** Mirrors quervio_core::guard::Check. */

@@ -1,5 +1,5 @@
 // What must happen before Quervio goes away, whether the window closes or
-// an update restarts it: running operations are confirmed, the tabs are
+// an update restarts it: running operations and queries are confirmed, the tabs are
 // saved (they come back on the next start) and open transactions settled.
 import { ask } from "@tauri-apps/plugin-dialog";
 import { management } from "@/lib/management-api";
@@ -14,10 +14,12 @@ let inFlight: Promise<boolean> | null = null;
 export function settleBeforeExit(action = "close Quervio"): Promise<boolean> {
   if (inFlight) return inFlight;
   const run = (async () => {
-    const operations = Object.values(useOperations.getState().running);
+    const operations =
+      Object.keys(useOperations.getState().running).length +
+      useQueries.getState().tabs.filter((tab) => tab.status === "executing").length;
     if (
-      operations.length &&
-      !(await ask(`${operations.length} operation(s) are still running. Cancel them and ${action}?`, {
+      operations > 0 &&
+      !(await ask(`${operations} operation(s) are still running. Cancel them and ${action}?`, {
         title: "Operations in progress",
         kind: "warning",
         okLabel: `Cancel operations and ${action}`,

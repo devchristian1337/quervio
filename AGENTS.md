@@ -15,6 +15,7 @@ Queste istruzioni valgono per il repository Quervio e sono condivise da Codex e 
 
 - Per orientarti e scegliere i comandi: leggi `README.md`. Per i termini del dominio: usa `GLOSSARY.md`.
 - Prima di cambiare gestione dei risultati, driver SQL, credenziali, installer o formatter: leggi l'ADR pertinente in `docs/adr/`. Per il formatter attuale fa riferimento l'ADR 0006, che sostituisce la scelta dell'ADR 0004.
+- Prima di cambiare il ciclo di vita di schede, Sessioni, Esecuzioni, transazioni, connessioni o anteprime: leggi `docs/state-machines.md` e aggiornalo nello stesso commit.
 - Per questo progetto, conserva le informazioni durevoli esclusivamente nella documentazione del repository.
 
 ## Confini del codice

@@ -5,7 +5,7 @@
 // The look follows the app theme: quiet headers with a sort arrow, the sorted
 // column tinted, numbers right-aligned, horizontal rules only, and a footer
 // with the row count. Sorting happens in Rust over every row.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   CompactSelection,
   DataEditor,
@@ -36,9 +36,9 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { ValueViewer } from "@/components/ValueViewer";
-import { api, errorMessage, type CopyFormat, type SortDirection } from "@/lib/api";
+import { api, errorMessage, type CopyFormat } from "@/lib/api";
 import { mix, withAlpha } from "@/lib/color";
-import { CellKind, decodeWindow, firstBlock, forgetFirstBlock, rememberSort, ROW_BLOCK as BLOCK, sortOf, type Cell } from "@/lib/results";
+import { appliedSort, CellKind, chosenSort, decodeWindow, firstBlock, onSortApplied, requestSort, ROW_BLOCK as BLOCK, type Cell, type ResultSort } from "@/lib/results";
 import {
   displayCellText,
   fitText,
@@ -51,7 +51,7 @@ import {
 } from "@/lib/result-column-widths";
 import type { Palette } from "@/lib/themes";
 import { useTheme } from "@/lib/use-theme";
-import type { ResultSetSummary } from "@/stores/queries";
+import { useQueries, type ResultSetSummary } from "@/stores/queries";
 import { useSettings, type Density } from "@/stores/settings";
 
 // The app's bundled faces (src/index.css): Inter, or JetBrains Mono on request.
@@ -228,8 +228,6 @@ function drawArrow(ctx: CanvasRenderingContext2D, x: number, y: number, color: s
   ctx.restore();
 }
 
-type Sort = { column: number; direction: SortDirection } | null;
-
 const EMPTY_ROW_THEME: Partial<GridTheme> = { horizontalBorderColor: "transparent" };
 const KEYBINDINGS = { copy: false, paste: false, search: false } as const;
 
@@ -284,12 +282,9 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
   const [widths, setWidths] = useState<Record<number, number>>({});
   const [measuredWidths, setMeasuredWidths] = useState<number[]>([]);
   const [viewer, setViewer] = useState<{ row: number; column: number } | null>(null);
-  // A grid mounted again shows the sort its rows still have in Rust.
-  const [sort, setShownSort] = useState<Sort>(() => sortOf(tabId, runId, set.index));
-  const setSort = useCallback((next: Sort) => {
-    rememberSort(tabId, runId, set.index, next);
-    setShownSort(next);
-  }, [tabId, runId, set.index]);
+  // The sort the rows have in Rust, whichever grid asked for it.
+  const sorted = useSyncExternalStore(onSortApplied, () => appliedSort(tabId, runId, set.index));
+  const sort = sorted?.sort ?? null;
   // Bumped after a sort so every cell is read again in the new order.
   const [order, setOrder] = useState(0);
   const matchHighlight = useMemo(() => match ? [{
@@ -342,15 +337,26 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
     [measuredWidths, headerWidths],
   );
 
+  // Rows read before a sort are in another order: read them all again.
+  const shownSort = useRef(sorted);
+  useLayoutEffect(() => {
+    if (shownSort.current === sorted) return;
+    shownSort.current = sorted;
+    blocks.current = new Map();
+    pending.current = new Set();
+    ++findRevision.current;
+    setMatch(null);
+    setFindMessage("");
+    setOrder((value) => value + 1);
+  }, [sorted]);
+
   // A new Execution's rows, widths and sort replace the last run's before the
   // frame is drawn: the grid stays, so nothing blinks out in between. The
   // run counts per tab, so the tab is part of what is shown, too.
   const shownRun = useRef(`${tabId}\u0000${runId}`);
-  const sortRevision = useRef(0);
   useLayoutEffect(() => {
     if (shownRun.current === `${tabId}\u0000${runId}`) return;
     shownRun.current = `${tabId}\u0000${runId}`;
-    ++sortRevision.current;
     ++findRevision.current;
     blocks.current = startingBlocks(tabId, runId, set.index);
     pending.current = new Set();
@@ -362,7 +368,6 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
     setFindText("");
     setMatch(null);
     setFindMessage("");
-    setShownSort(sortOf(tabId, runId, set.index));
     setOrder((value) => value + 1);
     setMeasuredWidths(minimumColumnWidths(set.columns, set.kinds, [...blocks.current.values()].flat(), base.cellHorizontalPadding!, measure));
     gridRef.current?.scrollTo(0, 0, "both", 0, 0, { hAlign: "start", vAlign: "start" });
@@ -450,36 +455,35 @@ export default memo(function ResultGrid({ tabId, runId, set }: Props) {
     [fetchBlock, nullTheme, set.kinds, order],
   );
 
-  async function applySort(next: Sort) {
-    const expectedRun = shownRun.current;
-    const revision = ++sortRevision.current;
+  async function applySort(next: ResultSort) {
     try {
-      await api.resultSort(tabId, set.index, next?.column ?? null, next?.direction ?? "ascending");
-      if (shownRun.current !== expectedRun || sortRevision.current !== revision) return;
-      forgetFirstBlock(tabId, set.index);
-      blocks.current = new Map();
-      pending.current = new Set();
-      setSort(next);
-      setOrder((value) => value + 1);
-      ++findRevision.current;
-      setMatch(null);
-      setFindMessage("");
+      await requestSort(tabId, runId, set.index, next, async () => {
+        const tab = useQueries.getState().tabs.find((t) => t.id === tabId);
+        if (tab?.runId !== runId) return false;
+        await api.resultSort(tabId, set.index, next?.column ?? null, next?.direction ?? "ascending");
+        return true;
+      });
     } catch (error) {
-      if (shownRun.current !== expectedRun || sortRevision.current !== revision) return;
+      if (shownRun.current !== `${tabId}\u0000${runId}`) return;
       toast.error("Sort failed", { description: errorMessage(error) });
     }
   }
 
   async function sortBy(column: number) {
-    if (!set.done) {
+    const tab = useQueries.getState().tabs.find((t) => t.id === tabId);
+    // Until a new Execution shows its output, this grid is the last one's:
+    // Rust already has the new rows, and would sort those.
+    const replaced = tab?.status === "executing" && !tab.longRunning;
+    if (!set.done || replaced) {
       toast.info("Wait for the query to finish to sort");
       return;
     }
     // Ascending, descending, then back to the Server's order.
-    const next: Sort =
-      sort?.column !== column
+    const chosen = chosenSort(tabId, runId, set.index);
+    const next: ResultSort =
+      chosen?.column !== column
         ? { column, direction: "ascending" }
-        : sort.direction === "ascending"
+        : chosen.direction === "ascending"
           ? { column, direction: "descending" }
           : null;
     await applySort(next);

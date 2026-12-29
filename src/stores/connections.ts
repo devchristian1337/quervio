@@ -32,7 +32,13 @@ export const useConnections = create<ConnectionsState>((set, get) => ({
     return saved;
   },
   remove: async (id) => {
-    await api.deleteConnection(id);
+    try {
+      await api.deleteConnection(id);
+    } catch (error) {
+      // It may be gone all the same, without its password: show what is there.
+      await get().load().catch(() => {});
+      throw error;
+    }
     set({
       connections: get().connections.filter((c) => c.id !== id),
       groups: groupNames(get().connections, get().groups),

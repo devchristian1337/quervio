@@ -84,6 +84,7 @@ vi.mock("@/stores/templates", () => ({
 }));
 
 const { invalidateMetadata } = await import("@/lib/intellisense");
+const { invalidateCatalog } = await import("@/lib/metadata-events");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,5 +133,32 @@ describe("intellisense bracketed member completion", () => {
 
     const orderDetails = result.suggestions.find((s) => s.label === "Order Details")!;
     expect(apply(orderDetails)).toBe("SELECT * FROM dbo.[Order Details]");
+  });
+});
+
+describe("the catalog cache", () => {
+  it("does not take objects read before a schema change for current ones", async () => {
+    const complete = () => {
+      const text = "SELECT * FROM dbo.";
+      return registeredProviders[0].provideCompletionItems({
+        uri: { toString: () => "file:///tab-1" },
+        getValue: () => text,
+        getOffsetAt: () => text.length,
+        getWordUntilPosition: () => ({ word: "", startColumn: 19, endColumn: 19 }),
+        getValueInRange: () => text,
+      }, { lineNumber: 1, column: text.length + 1 }, {}, { isCancellationRequested: false });
+    };
+    const objects = (name: string) => ({
+      columns: ["schema", "name", "object_id", "type_desc"], rows: [["dbo", name, "1", "USER_TABLE"]], truncated: false,
+    });
+    let finish!: () => void;
+    readMock.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(objects("BeforeDrop")); }));
+    const during = complete();
+    await vi.waitFor(() => expect(readMock).toHaveBeenCalledOnce());
+    invalidateCatalog();
+    finish();
+    await during;
+    readMock.mockResolvedValueOnce(objects("AfterCreate"));
+    expect((await complete()).suggestions.map((s) => s.label)).toEqual(["AfterCreate"]);
   });
 });

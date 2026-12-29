@@ -86,3 +86,71 @@ test("each query tab keeps its own result rows and sort", async ({ page }) => {
   await page.getByRole("tab", { name: "Results" }).click();
   await expect(sorted).toContainText("Id↑");
 });
+
+type SortWindow = IpcWindow & {
+  /** The sorts Rust was asked for, each answered when the test says so. */
+  sorts: Array<{ column: number | null; finish: () => void }>;
+};
+
+async function holdSorts(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as SortWindow;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.sorts = [];
+    w.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command !== "result_sort") return invoke(command, args);
+      return new Promise((resolve) => {
+        w.sorts.push({ column: args.column as number | null, finish: () => resolve(invoke(command, args)) });
+      });
+    };
+  });
+}
+const sortedColumns = (page: Page) =>
+  page.evaluate(() => (window as unknown as SortWindow).sorts.map((sort) => sort.column));
+const finishSort = (page: Page, index: number) =>
+  page.evaluate((i) => (window as unknown as SortWindow).sorts[i].finish(), index);
+
+/** The header's sort arrow of the first column (a number: at its left edge). */
+const ID_ARROW = { position: { x: 62, y: 18 }, force: true } as const;
+
+test("sorts are applied one at a time, so the rows end in the order the header names", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  await execute(page, "SELECT 1;");
+  const grid = page.getByTestId("data-grid-canvas");
+  await expect(grid).toBeVisible();
+  await holdSorts(page);
+
+  await grid.click(ID_ARROW);
+  await expect.poll(() => sortedColumns(page)).toEqual([0]);
+  await grid.click(ID_ARROW);
+  await page.waitForTimeout(150);
+  // Two at once could finish in either order in Rust, whatever the page shows.
+  expect(await sortedColumns(page)).toEqual([0]);
+
+  await finishSort(page, 0);
+  await expect(page.getByText("Sorted by", { exact: false })).toContainText("Id↑");
+  await expect.poll(() => sortedColumns(page)).toEqual([0, 0]);
+  await finishSort(page, 1);
+  await expect(page.getByText("Sorted by", { exact: false })).toContainText("Id↓");
+});
+
+test("a sort that finishes while another tab is shown is on the grid that comes back", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  await execute(page, "SELECT 1;");
+  const grid = page.getByTestId("data-grid-canvas");
+  await expect(grid).toBeVisible();
+  await holdSorts(page);
+  await grid.click(ID_ARROW);
+  await expect.poll(() => sortedColumns(page)).toEqual([0]);
+
+  // The grid is unmounted and mounted again while Rust still sorts.
+  await page.getByRole("tab", { name: "Messages" }).click();
+  await expect(grid).toHaveCount(0);
+  await page.getByRole("tab", { name: "Results", exact: true }).click();
+  await expect(grid).toBeVisible();
+  await expect(page.getByText("Sorted by", { exact: false })).toHaveCount(0);
+  await finishSort(page, 0);
+  await expect(page.getByText("Sorted by", { exact: false })).toContainText("Id↑");
+});

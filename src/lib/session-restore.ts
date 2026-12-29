@@ -4,6 +4,7 @@
 // closes right after them.
 import { api } from "@/lib/api";
 import { modelText } from "@/lib/editor";
+import { savedDatabase } from "@/lib/tab-context";
 import { useConnections } from "@/stores/connections";
 import { useQueries } from "@/stores/queries";
 import { toast } from "@/components/ui/basic-toast";
@@ -30,7 +31,7 @@ function snapshot(): SavedSession {
     tabs: tabs.map((tab) => ({
       title: tab.title,
       connectionId: tab.connectionId,
-      database: tab.database,
+      database: savedDatabase(tab),
       filePath: tab.filePath,
       dirty: tab.dirty,
       text: modelText(tab.id) ?? tab.initialText,

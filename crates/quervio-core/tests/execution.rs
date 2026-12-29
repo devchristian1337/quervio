@@ -403,3 +403,69 @@ async fn ending_transactions_commits_or_rolls_back_all_levels() {
         "committed rows stay, the rolled back one is gone"
     );
 }
+
+/// The transactions the Server itself counts for a Session, asked from another.
+async fn server_transactions(spid: &str) -> Option<String> {
+    let mut other = open().await;
+    let table = other
+        .query_table(
+            &format!("SELECT open_transaction_count FROM sys.dm_exec_sessions WHERE session_id = {spid}"),
+            1,
+        )
+        .await
+        .unwrap();
+    table.rows.first().and_then(|row| row[0].clone())
+}
+
+async fn spid(session: &mut Session) -> String {
+    session.query_table("SELECT @@SPID", 1).await.unwrap().rows[0][0].clone().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs SQL Server: docker compose up -d --wait"]
+async fn transactions_are_reported_and_ended_while_statements_do_not_run() {
+    for setting in ["NOEXEC", "PARSEONLY", "FMTONLY", "SHOWPLAN_XML", "SHOWPLAN_ALL", "SHOWPLAN_TEXT"] {
+        for commit in [true, false] {
+            let mut session = open().await;
+            let id = spid(&mut session).await;
+            run(&mut session, "BEGIN TRANSACTION;", 0).await;
+            let (_, log) = run(&mut session, &format!("SET {setting} ON"), 0).await;
+            assert_eq!(log.last().unwrap(), "done Succeeded in master, tran 1", "{setting}");
+            assert_eq!(session.end_transactions(commit).await.unwrap(), 0, "{setting}");
+            assert_eq!(server_transactions(&id).await.as_deref(), Some("0"), "{setting}");
+        }
+    }
+    // Without a transaction there is none to report, nor a setting to change.
+    let mut session = open().await;
+    let (_, log) = run(&mut session, "SET NOEXEC ON", 0).await;
+    assert_eq!(log.last().unwrap(), "done Succeeded in master, tran 0");
+    assert_eq!(session.end_transactions(true).await.unwrap(), 0);
+}
+
+#[tokio::test]
+#[ignore = "needs SQL Server: docker compose up -d --wait"]
+async fn a_session_that_cannot_come_back_says_so_and_a_recoverable_one_goes_on() {
+    let kill = async |session: &mut Session| {
+        let id = spid(session).await;
+        open().await.command(&format!("KILL {id}")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    };
+    for setup in ["BEGIN TRANSACTION;", "CREATE TABLE #kept (x int);"] {
+        let mut session = open().await;
+        run(&mut session, setup, 0).await;
+        kill(&mut session).await;
+        let (outcome, log) = run(&mut session, "SELECT 1;", 0).await;
+        assert_eq!(outcome, Outcome::Failed, "{setup}");
+        assert!(log[log.len() - 2].ends_with("tran 0"), "{log:#?}");
+        assert!(log.last().unwrap().starts_with("disconnected"), "{log:#?}");
+        assert!(session.end_transactions(true).await.is_err());
+        assert!(session.is_lost().await);
+    }
+
+    // Nothing to lose: the driver reconnects, and the tab goes on.
+    let mut session = open().await;
+    kill(&mut session).await;
+    let (outcome, log) = run(&mut session, "SELECT 1;", 0).await;
+    assert_eq!(outcome, Outcome::Succeeded, "{log:#?}");
+    assert!(!log.iter().any(|line| line.starts_with("disconnected")), "{log:#?}");
+}

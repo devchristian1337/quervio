@@ -308,7 +308,7 @@ mockIPC(async (cmd, args) => {
     case "query_use_database":
       return a.database;
     case "query_end_transactions":
-      return 0;
+      return { remaining: 0, sessionClosed: null };
     default:
       return null;
   }

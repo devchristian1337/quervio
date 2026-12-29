@@ -310,7 +310,11 @@ export function ObjectExplorer() {
   async function removeConnection(connection: SavedConnection) {
     if (!(await useDialogs.getState().confirmDeleteConnection(displayName(connection)))) return;
     await explorer.disconnect(connection.id);
-    await useConnections.getState().remove(connection.id);
+    try {
+      await useConnections.getState().remove(connection.id);
+    } catch (error) {
+      toast.error(`Could not delete ${displayName(connection)} completely`, { description: errorMessage(error) });
+    }
   }
 
   return (

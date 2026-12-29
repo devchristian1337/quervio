@@ -54,26 +54,67 @@ export function firstBlock(tabId: string, run: number, index: number): Cell[][] 
   return entry?.run === run ? entry.rows : undefined;
 }
 
-export function forgetFirstBlock(tabId: string, index: number) {
-  firstBlocks.delete(key(tabId, index));
-}
-
 export function forgetFirstBlocks(tabId: string) {
   for (const k of firstBlocks.keys()) if (k.startsWith(`${tabId}\u0000`)) firstBlocks.delete(k);
   for (const k of sorts.keys()) if (k.startsWith(`${tabId}\u0000`)) sorts.delete(k);
+  for (const k of requests.keys()) if (k.startsWith(`${tabId}\u0000`)) requests.delete(k);
 }
 
-// The sort the Session applied to a Result Set of one run. The grid can be
-// mounted again (another tab, the Messages view); its rows stay sorted in
-// Rust, so the header must keep showing that sort.
+// The sort the Session applied to a Result Set of one run. It lives here, not
+// in the grid: the grid can be mounted again (another tab, the Messages view)
+// while Rust still sorts, and must then show the order its rows are really in.
 export type ResultSort = { column: number; direction: "ascending" | "descending" } | null;
-const sorts = new Map<string, { run: number; sort: ResultSort }>();
+/** A new object at each sort applied, "back to the Server's order" included. */
+export interface AppliedSort {
+  run: number;
+  sort: ResultSort;
+}
+interface SortRequest extends AppliedSort {
+  done: Promise<void>;
+}
+const sorts = new Map<string, AppliedSort>();
+/** The last sort asked for and not applied yet. */
+const requests = new Map<string, SortRequest>();
+const listeners = new Set<() => void>();
 
-export function rememberSort(tabId: string, run: number, index: number, sort: ResultSort) {
-  sorts.set(key(tabId, index), { run, sort });
+/** For useSyncExternalStore, with `appliedSort` as the snapshot. */
+export function onSortApplied(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
 }
 
-export function sortOf(tabId: string, run: number, index: number): ResultSort {
+export function appliedSort(tabId: string, run: number, index: number): AppliedSort | null {
   const entry = sorts.get(key(tabId, index));
-  return entry?.run === run ? entry.sort : null;
+  return entry?.run === run ? entry : null;
+}
+
+/** The sort the user last chose, applied or on its way: what the next click on a header follows. */
+export function chosenSort(tabId: string, run: number, index: number): ResultSort {
+  const request = requests.get(key(tabId, index));
+  return (request?.run === run ? request : appliedSort(tabId, run, index))?.sort ?? null;
+}
+
+/**
+ * Sorts a Result Set, one sort at a time: two at once could finish in either
+ * order in Rust, leaving the rows in one order under the other's header. A
+ * choice replaced before its turn is never applied. `apply` runs the sort and
+ * returns false when the Result Set is no longer there to sort.
+ */
+export function requestSort(tabId: string, run: number, index: number, sort: ResultSort, apply: () => Promise<boolean>): Promise<void> {
+  const k = key(tabId, index);
+  const previous = requests.get(k)?.done ?? Promise.resolve();
+  const request: SortRequest = { run, sort, done: Promise.resolve() };
+  const result = previous.then(async () => {
+    if (requests.get(k) !== request || !(await apply())) return;
+    // A tab closed or executed again meanwhile has nothing to remember.
+    if (!requests.has(k)) return;
+    firstBlocks.delete(k);
+    sorts.set(k, { run, sort });
+    for (const listener of [...listeners]) listener();
+  });
+  request.done = result.catch(() => {}).then(() => {
+    if (requests.get(k) === request) requests.delete(k);
+  });
+  requests.set(k, request);
+  return result;
 }

@@ -327,3 +327,68 @@ test("import mapping is visual and included in the confirmed operation",async({p
   await page.getByRole("button",{name:"Import data",exact:true}).click();
   const dialog=page.getByRole("dialog");await expect(dialog).toContainText("Mock server");await expect(dialog.locator("pre")).toContainText("DisplayName");await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
 });
+
+type HeldWindow = Window & {
+  __TAURI_INTERNALS__: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> };
+  held: Array<() => void>;
+  published: Record<string, unknown>[];
+  discarded: string[];
+};
+
+test("a deployment preview is no approval for options changed while it was generated", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Import / Export / Scripts", exact: true }).click();
+  await page.getByRole("tab", { name: "Publish .dacpac", exact: true }).click();
+  await page.getByRole("textbox", { name: "Local file path", exact: true }).fill("C:\\test\\app.dacpac");
+  await page.evaluate(() => {
+    const w = window as unknown as HeldWindow;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.held = [];
+    w.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command !== "management_bridge") return invoke(command, args);
+      return new Promise((resolve) => w.held.push(() => resolve(invoke(command, args))));
+    };
+  });
+  const finish = (index: number) => page.evaluate((i) => (window as unknown as HeldWindow).held[i](), index);
+  const held = () => page.evaluate(() => (window as unknown as HeldWindow).held.length);
+  const publish = page.getByRole("button", { name: "Publish reviewed package", exact: true });
+
+  await page.getByRole("button", { name: "Generate deployment preview", exact: true }).click();
+  await expect.poll(held).toBe(1);
+  await page.getByRole("checkbox", { name: "Drop destination objects absent from the package" }).check();
+  await finish(0);
+  // The report says nothing about the objects the new option would drop.
+  await expect(page.getByText("The options changed while this was running", { exact: false })).toBeVisible();
+  await expect(publish).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Generate deployment preview", exact: true }).click();
+  await expect.poll(held).toBe(2);
+  await finish(1);
+  await expect(publish).toBeVisible();
+});
+
+test("a preview that finishes after its tool was closed is discarded with its Session", async ({ page }) => {
+  await page.goto("/?mock");
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Table Designer", exact: true }).click();
+  await page.getByLabel("Table", { exact: true }).fill("Orders");
+  await page.getByLabel("Column 1 name", { exact: true }).fill("Id");
+  await page.evaluate(() => {
+    const w = window as unknown as HeldWindow;
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.held = [];
+    w.discarded = [];
+    w.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === "management_discard") w.discarded.push(String(args.token));
+      if (command !== "management_prepare") return invoke(command, args);
+      return new Promise((resolve) => w.held.push(() => resolve(invoke(command, args))));
+    };
+  });
+  await page.getByRole("button", { name: "Preview CREATE TABLE", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as HeldWindow).held.length)).toBe(1);
+  await page.getByRole("button", { name: "Close Table Designer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Preview CREATE TABLE", exact: true })).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as HeldWindow).held[0]());
+  await expect.poll(() => page.evaluate(() => (window as unknown as HeldWindow).discarded.length)).toBe(1);
+});

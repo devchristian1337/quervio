@@ -591,12 +591,14 @@ export function Operation({
     [progress, setProgress] = useState(""),
     [done, setDone] = useState(false);
   const tokenRef = useRef<string | null>(null);
-  useEffect(
-    () => () => {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (tokenRef.current) void management.discard(tokenRef.current);
-    },
-    [],
-  );
+    };
+  }, []);
   async function prepare() {
     setBusy(true);
     setError(null);
@@ -604,6 +606,8 @@ export function Operation({
     setDone(false);
     try {
       const value = await management.prepare(context, script);
+      // The tool closed meanwhile: nobody can confirm it, or free its Session.
+      if (!mounted.current) return void management.discard(value.token);
       tokenRef.current = value.token;
       setPreview(value);
     } catch (e) {
@@ -632,6 +636,8 @@ export function Operation({
       onApplied?.();
     } catch (e) {
       tokenRef.current = null;
+      // The statements before the error may have run.
+      invalidateCatalog();
       setError(errorMessage(e));
     } finally {
       useOperations.getState().end(preview.token);
@@ -745,18 +751,28 @@ export function BridgeOperation({
   } | null>(null);
   const preparedToken = useRef<string | null>(null);
   const runningToken = useRef<string | null>(null);
-  useEffect(
-    () => () => {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (preparedToken.current) void management.discard(preparedToken.current);
-    },
-    [],
-  );
+    };
+  }, []);
+  // What a read-only operation was asked: its result says nothing about
+  // options changed since, and must not become the approval of theirs.
+  const inputs = JSON.stringify([context.connectionId, context.database, action, args]);
+  const latestInputs = useRef(inputs);
+  useLayoutEffect(() => {
+    latestInputs.current = inputs;
+  }, [inputs]);
   async function prepare() {
     setBusy(true);
     setError(null);
     setProgress("");
     try {
       const preview = await management.bridgePrepare(context, action, args);
+      if (!mounted.current) return void management.discard(preview.token);
       preparedToken.current = preview.token;
       setPrepared({
         ...preview,
@@ -799,6 +815,10 @@ export function BridgeOperation({
           ),
         operationId,
       );
+      if (!write && onResult && (!mounted.current || latestInputs.current !== inputs)) {
+        setProgress("The options changed while this was running. Run it again with the current ones.");
+        return;
+      }
       preparedToken.current = null;
       setPrepared(null);
       setResult(value);

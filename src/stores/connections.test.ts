@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { byGroup, groupNames, newConnection, transportWarning } from "@/stores/connections";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
+import { byGroup, groupNames, newConnection, transportWarning, useConnections } from "@/stores/connections";
 
 describe("newConnection", () => {
   it("checks the server certificate by default", () => {
@@ -54,5 +55,18 @@ describe("byGroup", () => {
       ["Camilliani", ["srv 9", "srv 10"]],
       [null, ["alpha", "Zeta"]],
     ]);
+  });
+});
+
+describe("deleting a connection", () => {
+  it("shows what is really saved when Rust reports an error after removing it", async () => {
+    const kept = { ...newConnection(), id: "kept" };
+    useConnections.setState({ connections: [{ ...newConnection(), id: "gone" }, kept], groups: [] });
+    vi.spyOn(api, "deleteConnection").mockRejectedValueOnce("The connection was deleted, but not its saved password.");
+    vi.spyOn(api, "listConnections").mockResolvedValueOnce([kept]);
+    vi.spyOn(api, "listConnectionGroups").mockResolvedValueOnce([]);
+    await expect(useConnections.getState().remove("gone")).rejects.toContain("was deleted");
+    expect(useConnections.getState().connections).toEqual([kept]);
+    vi.restoreAllMocks();
   });
 });

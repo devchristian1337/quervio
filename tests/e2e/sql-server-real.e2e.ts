@@ -299,6 +299,93 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
     await invokeTauri("query_close", { tabId: cancelTab });
   });
 
+  /** One value read by a tab of its own, as another Session sees it. */
+  async function readScalar(script: string): Promise<string | null> {
+    const tabId = `e2e-read-${Date.now()}`;
+    await invokeTauri("query_open", { tabId, connectionId: testConnId, database: testDbName });
+    await executeIn(tabId, script);
+    const cell = await invokeTauri<{ text: string | null }>("result_cell", { tabId, set: 0, row: 0, column: 0 });
+    await invokeTauri("query_close", { tabId });
+    return cell.text;
+  }
+
+  /** Executes in a tab and returns its events as text: order and names matter here, not their shape. */
+  async function executeIn(tabId: string, script: string): Promise<string> {
+    const { events } = await invokeTauriWithChannel("query_execute", {
+      tabId, script, baseLine: 0, options: DEFAULT_EXEC_OPTIONS, allowDestructive: false,
+    });
+    return JSON.stringify(events);
+  }
+
+  it("commits a transaction whose script left SET NOEXEC ON, and never reports it closed before", async () => {
+    const tabId = `e2e-noexec-${Date.now()}`;
+    await invokeTauri("query_open", { tabId, connectionId: testConnId, database: testDbName });
+    await executeIn(tabId, "CREATE TABLE dbo.E2eNoExec (Id int);");
+    await executeIn(tabId, "BEGIN TRANSACTION; INSERT INTO dbo.E2eNoExec VALUES (1);");
+    const events = await executeIn(tabId, "SET NOEXEC ON;");
+    assert.match(events, /"openTransactions":1/, "The open transaction must still be reported");
+    const ended = await invokeTauri<{ remaining: number; sessionClosed: string | null }>("query_end_transactions", { tabId, commit: true });
+    assert.deepEqual(ended, { remaining: 0, sessionClosed: null });
+    await invokeTauri("query_close", { tabId });
+    assert.equal(await readScalar("SELECT COUNT(*) FROM dbo.E2eNoExec;"), "1", "The committed row must survive the tab");
+  });
+
+  it("closes the Session of a tab whose connection was lost, whoever finds out", async () => {
+    for (const findOut of ["execute", "commit"] as const) {
+      const tabId = `e2e-lost-${findOut}-${Date.now()}`;
+      await invokeTauri("query_open", { tabId, connectionId: testConnId, database: testDbName });
+      await executeIn(tabId, "BEGIN TRANSACTION; SELECT @@SPID;");
+      const spid = (await invokeTauri<{ text: string }>("result_cell", { tabId, set: 0, row: 0, column: 0 })).text;
+      const killer = `e2e-killer-${Date.now()}`;
+      await invokeTauri("query_open", { tabId: killer, connectionId: testConnId, database: "master" });
+      await executeIn(killer, `KILL ${spid};`);
+      await invokeTauri("query_close", { tabId: killer });
+      await browser.pause(300);
+      if (findOut === "execute") {
+        const events = await executeIn(tabId, "SELECT 1;");
+        assert.match(events, /"finished".*"openTransactions":0.*"sessionClosed"/);
+      } else {
+        const ended = await invokeTauri<{ remaining: number; sessionClosed: string | null }>("query_end_transactions", { tabId, commit: true });
+        assert.equal(ended.remaining, 0);
+        assert.match(ended.sessionClosed ?? "", /was lost/);
+      }
+      await assert.rejects(executeIn(tabId, "SELECT 1;"), /not connected/);
+      await invokeTauri("query_close", { tabId });
+    }
+  });
+
+  it("moves a tab to the :connect server only once that server has answered", async () => {
+    const tabId = `e2e-connect-${Date.now()}`;
+    await invokeTauri("query_open", { tabId, connectionId: testConnId, database: testDbName });
+    const spidOf = async () => {
+      await executeIn(tabId, "SELECT @@SPID;");
+      return (await invokeTauri<{ text: string }>("result_cell", { tabId, set: 0, row: 0, column: 0 })).text;
+    };
+    const connect = async (password: string) => {
+      const preview = await invokeTauri<{ kind: string; token: string }>("query_sqlcmd_prepare", {
+        tabId, filePath: null, baseLine: 0,
+        script: `:connect ${sqlFixture!.server} -U ${sqlFixture!.user} -P ${password}\nSELECT 1;`,
+      });
+      const { events } = await invokeTauriWithChannel("query_sqlcmd_execute", {
+        tabId, token: preview.token, confirmed: true, allowDestructive: false, options: DEFAULT_EXEC_OPTIONS,
+      });
+      return JSON.stringify(events);
+    };
+    const before = await spidOf();
+    const refused = await connect("not-the-password");
+    assert.match(refused, /"outcome":"failed"/);
+    assert.doesNotMatch(refused, /sessionChanged/);
+    assert.equal(await spidOf(), before, "A refused :connect must leave the tab on its Session");
+
+    const moved = await connect(sqlFixture!.password);
+    assert.match(moved, /"sessionChanged".*"outcome":"succeeded"/);
+    assert.notEqual(await spidOf(), before);
+    // Cancel, close and the next Execution see the new Session.
+    assert.ok((await invokeTauri<unknown[]>("query_databases", { tabId })).length > 0);
+    await invokeTauri("query_close", { tabId });
+    await assert.rejects(executeIn(tabId, "SELECT 1;"), /not connected/);
+  });
+
   it("prompts Open transactions on tab close and rolls back uncommitted writes", async () => {
     await typeInMonaco("BEGIN TRANSACTION;\nINSERT INTO dbo.E2eItems (Id, Title, Notes) VALUES (99, N'Uncommitted', NULL);\nSELECT @@TRANCOUNT AS OpenTran;");
     await $("button=Execute").click();

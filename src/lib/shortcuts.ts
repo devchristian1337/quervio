@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { commandFor, shortcutOf, type CommandId } from "@/lib/commands";
 import { scriptForExecution, findInEditor, formatInEditor, hasSelection } from "@/lib/editor";
 import { closeTab, openFile, saveTab } from "@/lib/files";
+import { savedDatabase } from "@/lib/tab-context";
 import { useExplorer } from "@/stores/explorer";
 import { useQueries } from "@/stores/queries";
 import { useCommandPalette, useSettingsDialog } from "@/stores/dialogs";
@@ -20,7 +21,7 @@ export function openQueryFromContext() {
   }
   const { tabs, activeId, open } = useQueries.getState();
   const active = tabs.find((t) => t.id === activeId);
-  if (active) void open(active.connectionId, active.database);
+  if (active) void open(active.connectionId, savedDatabase(active));
 }
 
 function hasOpenDialog() {

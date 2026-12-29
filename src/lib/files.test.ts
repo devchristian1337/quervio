@@ -9,7 +9,7 @@ vi.mock("@/lib/api", async (original) => ({
   api: {
     openQuery: vi.fn(async () => ({ serverName: "test", version: "16.0", database: "master" })),
     closeQuery: vi.fn(async () => {}),
-    endTransactions: vi.fn(async () => 0),
+    endTransactions: vi.fn(async () => ({ remaining: 0, sessionClosed: null })),
     fileWrite: vi.fn(async () => {}),
   },
 }));
