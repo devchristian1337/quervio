@@ -46,9 +46,10 @@ riprendendo il manifest precedente con il nuovo URL e lo SHA256. Richiede:
 
 - il pacchetto già presente in winget-pkgs (primo invio approvato);
 - il fork `devchristian1337/winget-pkgs`;
-- il segreto di repository `WINGET_TOKEN`: un token GitHub classico con il solo
-  scope `public_repo`, registrato con `gh secret set WINGET_TOKEN --repo devchristian1337/quervio`,
-  che lo legge dallo standard input.
+- il segreto di repository `WINGET_TOKEN`: un token GitHub classico con gli scope
+  `public_repo` e `workflow`, registrato con `gh secret set WINGET_TOKEN --repo devchristian1337/quervio`,
+  che lo legge dallo standard input. Senza `workflow` la sincronizzazione del fork
+  fallisce con errore 422 quando winget-pkgs ha modificato i propri workflow.
 
 Per inviare di nuovo una release già pubblicata: Actions › WinGet › Run workflow,
 con il tag (per esempio `v0.1.36`).
