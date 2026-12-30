@@ -164,6 +164,7 @@ function NumberField({
   step = 1,
   integer = Number.isInteger(step) && Number.isInteger(min),
   suffix,
+  inlineSuffix,
   onChange,
 }: {
   label: string;
@@ -173,6 +174,7 @@ function NumberField({
   step?: number;
   integer?: boolean;
   suffix?: string;
+  inlineSuffix?: string;
   onChange: (value: number) => void;
 }) {
   const [text, setText] = useState(String(value));
@@ -185,12 +187,15 @@ function NumberField({
       <div
         role="group"
         aria-label={label}
-        className="grid h-9 grid-cols-[repeat(3,max-content)] items-center rounded-md border border-input px-0.5 shadow-xs transition-[color,box-shadow] has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-1 has-[input:focus-visible]:ring-ring has-[input:focus-visible]:ring-inset dark:bg-input/30"
+        className={cn(
+          "flex h-9 items-center rounded-md border border-input px-0.5 shadow-xs transition-[color,box-shadow] has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-1 has-[input:focus-visible]:ring-ring has-[input:focus-visible]:ring-inset dark:bg-input/30",
+          inlineSuffix && "w-36 justify-between",
+        )}
       >
         <QuantityDecrease className="rounded-[5px]" value={value} min={min} onClick={() => stepBy(-1)} />
         {/* The typed field lies over the animated value, which shows while it is not being edited. */}
-        <div className="relative h-full w-20">
-          <QuantityValue aria-hidden className={cn("h-full text-sm", editing && "invisible")}>
+        <div className={cn("relative h-full", inlineSuffix ? "w-8" : "w-20")}>
+          <QuantityValue aria-hidden className={cn("h-full text-sm", inlineSuffix && "px-1", editing && "invisible")}>
             {String(value)}
           </QuantityValue>
           <Input
@@ -232,6 +237,7 @@ function NumberField({
             }}
           />
         </div>
+        {inlineSuffix && <span className="pr-3 text-xs text-muted-foreground">{inlineSuffix}</span>}
         <QuantityIncrease className="rounded-[5px]" value={value} max={max} onClick={() => stepBy(1)} />
       </div>
       {suffix && <span className="w-14 text-xs text-muted-foreground">{suffix}</span>}
@@ -379,17 +385,17 @@ function EditorSection() {
         </Select>
       </Row>
       <Row label="Font size">
-        <NumberField label="Font size" value={editor.fontSize} min={EDITOR_FONT_SIZE.min} max={EDITOR_FONT_SIZE.max} suffix="px" onChange={(fontSize) => update("editor", { fontSize })} />
+        <NumberField label="Font size" value={editor.fontSize} min={EDITOR_FONT_SIZE.min} max={EDITOR_FONT_SIZE.max} inlineSuffix="px" onChange={(fontSize) => update("editor", { fontSize })} />
       </Row>
       <Row label="Tab size">
         <Select value={String(editor.tabSize)} onValueChange={(size) => update("editor", { tabSize: Number(size) })}>
-          <SelectTrigger className="w-28">
+          <SelectTrigger aria-label="Tab size" className="w-36">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {[2, 4, 8].map((size) => (
               <SelectItem key={size} value={String(size)}>
-                {size} spaces
+                {`${size} spaces`}
               </SelectItem>
             ))}
           </SelectContent>

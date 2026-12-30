@@ -13,6 +13,37 @@ async function gotoMock(page: Page) {
   await expect(page.getByRole("button", { name: "Tools", exact: true })).toBeVisible({ timeout: 30000 });
 }
 
+test("Editor aligns the font size control and displays every tab size in full", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await gotoMock(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Editor", exact: true }).click();
+  const fontSize = settings.getByRole("group", { name: "Font size" });
+  const tabSize = settings.getByRole("combobox", { name: "Tab size" });
+  await expect(tabSize).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const right = await tabSize.evaluate(el => el.getBoundingClientRect().right);
+  expect.soft(await fontSize.evaluate(el => el.getBoundingClientRect().right)).toBeCloseTo(right, 0);
+  await expect(fontSize.getByText("px", { exact: true })).toBeVisible();
+  await settings.screenshot({ path: "target/ui-test-results/editor-settings.png", animations: "disabled" });
+  for (const size of [2, 4, 8]) {
+    const label = `${size} spaces`;
+    await tabSize.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+    const value = tabSize.locator('[data-slot="select-value"]');
+    await expect(value).toHaveText(label);
+    const fits = await value.evaluate(el => {
+      const available = el.clientWidth;
+      el.style.flexShrink = "0";
+      const required = el.scrollWidth;
+      el.style.removeProperty("flex-shrink");
+      return required <= available;
+    });
+    expect.soft(fits, label).toBe(true);
+  }
+});
+
 test("Settings Dialog covers Editor, Results, Shortcuts (GlowingKeyboard + Undo), About, and Reset all + Undo", async ({ page }) => {
   await gotoMock(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
