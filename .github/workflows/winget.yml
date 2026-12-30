@@ -21,10 +21,40 @@ jobs:
     timeout-minutes: 30
     steps:
       # v2, pinned: the action receives a token that can open pull requests.
-      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
+      - id: submit
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
         with:
           identifier: devchristian1337.Quervio
           installers-regex: '^Quervio\.App-win-Setup\.exe$'
           release-tag: ${{ inputs.release_tag || github.event.release.tag_name }}
           release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ inputs.release_tag || github.event.release.tag_name }}
           token: ${{ secrets.WINGET_TOKEN }}
+
+      # komac copies License from the previous manifest and has no option to set it:
+      # this writes the repository's license in the pull request, if it differs.
+      - name: Align the license in the pull request
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          PR_URL: ${{ steps.submit.outputs.pr-url }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          license=$(gh api "repos/$GITHUB_REPOSITORY/license" --jq .license.spdx_id)
+          if [[ -z "$license" || "$license" == NOASSERTION ]]; then
+            echo "::error::GitHub does not recognize the license of $GITHUB_REPOSITORY."
+            exit 1
+          fi
+          head=$(gh api "repos/microsoft/winget-pkgs/pulls/${PR_URL##*/}" --jq '.head.repo.full_name + " " + .head.ref')
+          read -r fork branch <<< "$head"
+          manifest="repos/$fork/contents/manifests/d/devchristian1337/Quervio/${RELEASE_TAG#v}/devchristian1337.Quervio.locale.en-US.yaml"
+          current=$(gh api -X GET "$manifest" -f ref="$branch")
+          jq -r .content <<< "$current" | base64 -d > before.yaml
+          sed -E "s/^License: [^\r]*/License: $license/" before.yaml > after.yaml
+          grep -q "^License: $license" after.yaml
+          if cmp -s before.yaml after.yaml; then
+            echo "The manifest already declares $license."
+            exit 0
+          fi
+          gh api -X PUT "$manifest" -f branch="$branch" -f sha="$(jq -r .sha <<< "$current")" \
+            -f message="Set the license to $license" -f content="$(base64 -w0 after.yaml)" --silent
+          echo "License set to $license in $PR_URL"
