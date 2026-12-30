@@ -217,7 +217,10 @@ impl Parser {
         base_line: u32,
     ) -> Result<(), PrepareError> {
         self.account_bytes(text.len())?;
-        for (index, line) in text.lines().enumerate() {
+        for (index, line) in text.split_inclusive('\n').enumerate() {
+            // Kept as written: it may be inside a string.
+            let ending = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+            let line = line.strip_suffix(ending).unwrap_or(line);
             let trim = line.trim();
             if self.lexer.clear() && !trim.starts_with("--") {
                 let expanded = self.expand(trim)?;
@@ -369,7 +372,7 @@ impl Parser {
                     continue;
                 }
             }
-            let expanded = self.expand(line)?;
+            let mut expanded = self.expand(line)?;
             if expanded.len() > line.len() {
                 self.account_bytes(expanded.len() - line.len())?;
             }
@@ -381,8 +384,8 @@ impl Parser {
                     .flatten(),
                 line: base_line + index as u32 + 1,
             };
-            for expanded_line in expanded.split('\n') {
-                let expanded_line = expanded_line.strip_suffix('\r').unwrap_or(expanded_line);
+            expanded.push_str(ending);
+            for expanded_line in expanded.split_inclusive('\n') {
                 if self.lexer.clear()
                     && !expanded_line.trim().starts_with("--")
                     && let Some(repeat) = go_repeat(expanded_line.trim())?
@@ -392,7 +395,6 @@ impl Parser {
                 }
                 self.lexer.feed(expanded_line);
                 self.sql.push_str(expanded_line);
-                self.sql.push('\n');
                 self.lines.push(source.clone());
             }
         }
@@ -401,7 +403,9 @@ impl Parser {
 }
 
 fn go_repeat(trimmed: &str) -> Result<Option<u32>, PrepareError> {
-    let head = trimmed
+    // The comment first: it may follow GO without a space.
+    let code = trimmed.split("--").next().unwrap_or("");
+    let head = code
         .split_whitespace()
         .next()
         .unwrap_or("")
@@ -409,8 +413,7 @@ fn go_repeat(trimmed: &str) -> Result<Option<u32>, PrepareError> {
     if head != "go" && head != "!!:go" {
         return Ok(None);
     }
-    let tail = trimmed.get(head.len()..).unwrap_or("").trim();
-    let count = tail.split("--").next().unwrap_or("").trim();
+    let count = code.get(head.len()..).unwrap_or("").trim();
     if count.is_empty() {
         return Ok(Some(1));
     }
@@ -655,11 +658,12 @@ mod tests {
         ) {
             let steps: Vec<_> = prepare(&script.text, None, 0, false).unwrap().steps.into_iter().map(|step| {
                 let Step::Sql { sql, lines, repeat } = step else { panic!("not SQL") };
-                (sql.trim_end().to_string(), lines[0].line - 1, repeat)
+                (sql, lines[0].line - 1, repeat)
             }).collect();
-            // SQLCMD mode ends every line with \n.
-            let batches: Vec<_> = script.batches.iter().map(|batch| {
-                (batch.text.replace("\r\n", "\n").trim_end().to_string(), batch.first_line, batch.repeat)
+            // SQLCMD mode ends the last line too.
+            let batches: Vec<_> = script.batches.into_iter().map(|batch| {
+                let end = if batch.text.ends_with('\n') { "" } else { "\n" };
+                (batch.text + end, batch.first_line, batch.repeat)
             }).collect();
             proptest::prop_assert_eq!(steps, batches);
         }

@@ -191,7 +191,7 @@ pub(crate) mod generated {
     fn separator() -> impl Strategy<Value = (String, u32)> {
         let space = || select(vec!["", " ", "\t", " \u{a0}", "\u{2003}"]);
         let count = prop_oneof![Just(String::new()), (0..=1000u32).prop_map(|n| format!(" {n}")), Just("\t005".into())];
-        let comment = select(vec!["", " -- it's 5", "\t--/*", " --"]);
+        let comment = select(vec!["", " -- it's 5", "\t--/*", " --", "--it's 5"]);
         (space(), select(vec!["GO", "go", "Go", "gO"]), count, space(), comment).prop_map(
             |(before, go, count, after, comment)| {
                 let repeat = count.trim().parse().unwrap_or(1);
