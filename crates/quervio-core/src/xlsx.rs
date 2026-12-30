@@ -1,5 +1,5 @@
-//! A Result Set as an Excel workbook: one sheet of text cells, so numbers and
-//! dates keep every digit and text that looks like a formula stays text.
+//! A styled Excel worksheet. Use native cells only for SQL values that fit
+//! Excel's precision. Strings, including formula-like input, stay literal.
 //!
 //! The sheet is rendered and compressed on every core, a piece at a time.
 //! Deflate lets independently compressed pieces follow one another in one
@@ -12,7 +12,11 @@ use std::io::{self, Seek, SeekFrom, Write};
 use flate2::{Compress, Compression, Crc, FlushCompress};
 use rayon::prelude::*;
 
-use crate::results::ResultSet;
+use crate::results::{ColumnKind, ResultColumn, ResultSet};
+use std::fmt::Write as _;
+
+mod values;
+const STYLES: &str = include_str!("xlsx/styles.xml");
 
 /// Rows a worksheet holds, the header included.
 const MAX_ROWS: usize = 1_048_576;
@@ -22,16 +26,15 @@ const MAX_CELL_UNITS: usize = 32_767;
 const CELL_MARKUP: usize = 72;
 
 const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#;
 const PACKAGE_RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
 const WORKBOOK: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
 const WORKBOOK_RELATIONSHIPS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
 const SHEET_START: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#;
-const SHEET_END: &str = "</sheetData></worksheet>";
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>"#;
 
 impl ResultSet {
     /// Writes the whole set, in the order shown, as an `.xlsx` workbook to
@@ -49,18 +52,19 @@ impl ResultSet {
             return Err(refused("Excel worksheet row limit reached. Export CSV instead.".into()));
         }
         let letters: Vec<String> = (0..self.columns().len()).map(column_letters).collect();
-        if let Some((row, column)) = self.first_oversized_cell() {
-            return Err(refused(format!(
+        let widths = self.column_widths().map_err(|(row, column)| {
+            refused(format!(
                 "Row {row}, column {}: Excel cells hold at most 32,767 characters. Export CSV instead.",
                 letters[column]
-            )));
-        }
+            ))
+        })?;
 
         let mut zip = Zip { out, limit: zip_limit, at: 0, entries: Vec::new() };
         for (name, xml) in [
             ("[Content_Types].xml", CONTENT_TYPES),
             ("_rels/.rels", PACKAGE_RELATIONSHIPS),
             ("xl/workbook.xml", WORKBOOK),
+            ("xl/styles.xml", STYLES),
             ("xl/_rels/workbook.xml.rels", WORKBOOK_RELATIONSHIPS),
         ] {
             zip.start(name)?;
@@ -70,38 +74,73 @@ impl ResultSet {
 
         zip.start("xl/worksheets/sheet1.xml")?;
         let mut header = String::from(SHEET_START);
+        if !widths.is_empty() {
+            header.push_str("<cols>");
+            for (index, width) in widths.iter().enumerate() {
+                let col = index + 1;
+                write!(header, r#"<col min="{col}" max="{col}" width="{width}" customWidth="1"/>"#).unwrap();
+            }
+            header.push_str("</cols>");
+        }
+        header.push_str("<sheetData>");
         let names = self.columns().iter().map(|column| Some(column.name.as_str()));
-        push_row(&mut header, 1, &letters, names);
+        push_row(&mut header, 1, &letters, self.columns(), names);
         zip.write(&Piece::deflate(&header)?)?;
         self.render_pieces(
             &[0..self.row_count()],
             letters.len() * CELL_MARKUP,
             |row, stored, xml| {
                 let cells = (0..letters.len()).map(|column| stored.text(column));
-                push_row(xml, row + 2, &letters, cells);
+                push_row(xml, row + 2, &letters, self.columns(), cells);
             },
             |xml| Piece::deflate(&xml),
             |piece| zip.write(&piece?),
         )?;
-        zip.write(&Piece::deflate(SHEET_END)?)?;
+        let mut end = String::from("</sheetData>");
+        if let Some(last) = letters.last() {
+            write!(end, r#"<autoFilter ref="A1:{last}{}"/>"#, self.row_count() + 1).unwrap();
+        }
+        end.push_str("</worksheet>");
+        zip.write(&Piece::deflate(&end)?)?;
         zip.end()?;
         zip.finish()
     }
 
-    /// The first cell, in the order shown, with more text than Excel holds:
-    /// its row, where the header is row 0, and its column.
-    fn first_oversized_cell(&self) -> Option<(usize, usize)> {
-        // No text has more UTF-16 units than UTF-8 bytes: few need counting.
-        let oversized = |text: &str| text.len() > MAX_CELL_UNITS && text.encode_utf16().count() > MAX_CELL_UNITS;
-        if let Some(column) = self.columns().iter().position(|column| oversized(&column.name)) {
-            return Some((0, column));
+    /// Measure during the existing validation pass. Each worker keeps only
+    /// column maxima and the first oversized cell in display order.
+    fn column_widths(&self) -> Result<Vec<usize>, (usize, usize)> {
+        let mut widths = Vec::with_capacity(self.columns().len());
+        for (i, col) in self.columns().iter().enumerate() {
+            let width = measure(&col.name, 5).ok_or((0, i))?;
+            widths.push(width);
         }
-        (0..self.row_count()).into_par_iter().find_map_first(|row| {
-            let stored = self.shown_row(row);
-            (0..self.columns().len())
-                .find(|&column| stored.text(column).is_some_and(oversized))
-                .map(|column| (row + 1, column))
-        })
+        type Widths = Result<Vec<usize>, (usize, usize)>;
+        let combine = |mut a: Widths, b: Widths| {
+            match (&mut a, b) {
+                (Ok(left), Ok(right)) => {
+                    for (l, r) in left.iter_mut().zip(right) {
+                        *l = (*l).max(r);
+                    }
+                    a
+                }
+                (Err(x), Err(y)) => Err((*x).min(y)),
+                (_, Err(y)) => Err(y),
+                (Err(_), _) => a,
+            }
+        };
+        let initial = || Ok(widths.clone());
+        (0..self.row_count()).into_par_iter().with_min_len(1024)
+            .fold(initial, |state, row| {
+                let mut local = state?;
+                let stored = self.shown_row(row);
+                for (column, width) in local.iter_mut().enumerate() {
+                    if let Some(text) = stored.text(column) {
+                        *width = (*width).max(measure(text, 3).ok_or((row + 1, column))?);
+                    }
+                }
+                Ok(local)
+            })
+            .reduce(initial, combine)
     }
 }
 
@@ -121,17 +160,62 @@ fn column_letters(column: usize) -> String {
     letters.iter().rev().collect()
 }
 
-fn push_row<'a>(xml: &mut String, number: usize, letters: &[String], cells: impl Iterator<Item = Option<&'a str>>) {
+fn measure(text: &str, padding: usize) -> Option<usize> {
+    if text.len() > MAX_CELL_UNITS && text.encode_utf16().count() > MAX_CELL_UNITS {
+        return None;
+    }
+    let mut width = 0;
+    for c in text.chars() {
+        width += match c {
+            'W' | 'M' | '@' | '\t' | '\u{2e80}'.. => 2,
+            _ => 1,
+        };
+        if width >= 60 {
+            break;
+        }
+    }
+    Some((width + padding).clamp(12, 60))
+}
+
+fn push_row<'a>(
+    xml: &mut String,
+    number: usize,
+    letters: &[String],
+    columns: &[ResultColumn],
+    cells: impl Iterator<Item = Option<&'a str>>,
+) {
+    let header = number == 1;
+    let stripe = number % 2;
     let number = number.to_string();
     xml.push_str("<row>");
-    for (letters, text) in letters.iter().zip(cells) {
+    for ((letters, col), text) in letters.iter().zip(columns).zip(cells) {
         xml.push_str("<c r=\"");
         xml.push_str(letters);
         xml.push_str(&number);
+        let kind = if header { ColumnKind::Text } else { col.kind };
+        let style = match (kind, text) {
+            (ColumnKind::Number, Some(value)) => {
+                if let Some(scale) = values::number_scale(value) {
+                    write!(xml, r#"" s="{}"><v>{value}</v></c>"#, 18 + 2 * scale + stripe).unwrap();
+                    continue;
+                }
+                4 + stripe
+            }
+            (ColumnKind::Date, Some(value)) => {
+                if let Some((style, serial)) = values::temporal(value) {
+                    write!(xml, r#"" s="{}"><v>{serial}</v></c>"#, style + stripe).unwrap();
+                    continue;
+                }
+                6 + stripe
+            }
+            _ if header => 1,
+            _ => 2 + stripe,
+        };
+        write!(xml, r#"" s="{style}""#).unwrap();
         match text {
-            None => xml.push_str("\"/>"),
+            None => xml.push_str("/>"),
             Some(text) => {
-                xml.push_str("\" t=\"inlineStr\"><is><t xml:space=\"preserve\">");
+                xml.push_str(r#" t="inlineStr"><is><t xml:space="preserve">"#);
                 push_text(xml, text);
                 xml.push_str("</t></is></c>");
             }
@@ -366,7 +450,7 @@ mod tests {
     use mssql_tds::datatypes::sql_string::SqlString;
 
     use super::*;
-    use crate::results::{ColumnKind, ResultColumn, SortDirection};
+    use crate::results::SortDirection;
 
     fn set(names: &[&str], rows: impl IntoIterator<Item = Vec<Option<String>>>) -> ResultSet {
         let column = |name: &&str| ResultColumn { name: name.to_string(), kind: ColumnKind::Text };
@@ -429,6 +513,61 @@ mod tests {
         let mut out = Cursor::new(Vec::new());
         set.write_xlsx(&mut out).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn formatted_sheet_preserves_types_and_structure() {
+        let kinds = [ColumnKind::Text, ColumnKind::Number, ColumnKind::Date];
+        let mut set = ResultSet::new(kinds.into_iter().map(|kind| ResultColumn {
+            name: format!("{kind:?}"), kind,
+        }).collect());
+        for row in [
+            ["00123", "-12.50", "2026-12-30 12:00:00.123"],
+            ["=1+1", "1234567890123456", "2026-12-30 12:00:00.1234567"],
+            [&"W".repeat(80), "123456789012345", "1900-03-01"],
+        ] {
+            set.push_row(&row.map(|s| ColumnValues::String(SqlString::from_utf8_string(s.into()))), 1024);
+        }
+        let mut zip = zip::ZipArchive::new(Cursor::new(workbook(&set))).unwrap();
+        let mut xml = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let first = |tag: &str| doc.descendants().find(|n| n.tag_name().name() == tag).unwrap();
+        assert_eq!(first("pane").attribute("state"), Some("frozen"));
+        assert_eq!(first("autoFilter").attribute("ref"), Some("A1:C4"));
+        assert_eq!(first("col").attribute("width"), Some("60"));
+        let cell = |addr: &str| doc.descendants().find(|n| n.attribute("r") == Some(addr)).unwrap();
+        let value = |addr: &str| cell(addr).descendants().find(|n| n.is_text()).unwrap().text().unwrap();
+        assert_eq!(cell("A1").attribute("s"), Some("1"));
+        assert_eq!(cell("A2").attribute("s"), Some("2"));
+        assert_eq!(cell("A3").attribute("s"), Some("3"));
+        assert_eq!(value("A2"), "00123");
+        assert_eq!(value("A3"), "=1+1");
+        assert_eq!(cell("B2").attribute("s"), Some("22"));
+        assert_eq!(value("B2"), "-12.50");
+        assert_eq!(cell("B3").attribute("t"), Some("inlineStr"));
+        assert_eq!(cell("B4").attribute("t"), None);
+        assert_eq!(cell("C2").attribute("s"), Some("12"));
+        assert_eq!(cell("C3").attribute("t"), Some("inlineStr"));
+        assert_eq!(value("C4"), "61");
+        let mut styles = String::new();
+        zip.by_name("xl/styles.xml").unwrap().read_to_string(&mut styles).unwrap();
+        let styles = roxmltree::Document::parse(&styles).unwrap();
+        let formats = styles.descendants().find(|n| n.tag_name().name() == "cellXfs").unwrap();
+        assert_eq!(formats.children().filter(|n| n.is_element()).count(), 50);
+    }
+
+    #[test]
+    fn native_values_have_lossless_fallbacks() {
+        for literal in ["0001", "=2", "1e10", "0.0000000000000001", "-0", "999999999999999.9"] {
+            assert_eq!(values::number_scale(literal), None);
+        }
+        assert_eq!(values::number_scale("0.000000000000001"), Some(15));
+        assert_eq!(values::temporal("1900-02-28"), Some((8, 59.0)));
+        assert_eq!(values::temporal("1900-01-01"), Some((8, 1.0)));
+        assert_eq!(values::temporal("12:00:00"), Some((14, 0.5)));
+        assert_eq!(values::temporal("1899-12-31"), None);
+        assert_eq!(values::temporal("2025-01-01 10:20:30 +01:00"), None);
     }
 
     #[test]

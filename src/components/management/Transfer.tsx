@@ -336,9 +336,9 @@ export function Transfer({ context }: { context: Context }) {
       {mode === "export" && (
         <>
           <Notice>
-            Choose .csv or .xlsx. Decimal, date and binary values are exported
-            exactly as text; Excel does not round large numeric values.
-            CSV rejects formula-like text in values or column names; use .xlsx
+            Choose .csv or .xlsx. Excel exports include filters and a frozen
+            header. Numbers and dates that would lose precision stay as text.
+            CSV rejects formula-like text in values or column names. Use .xlsx
             to preserve these values safely as text.
           </Notice>
           <BridgeOperation

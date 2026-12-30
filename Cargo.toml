@@ -20,6 +20,7 @@ tempfile = "3"
 # Reads back the workbooks the tests write; the app writes them itself.
 zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 encoding_rs = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 roxmltree = "0.21"
 base64 = "0.23"
 flate2 = "1"

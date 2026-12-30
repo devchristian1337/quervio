@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 encoding_rs.workspace = true
+chrono.workspace = true
 base64.workspace = true
 flate2.workspace = true
 memchr.workspace = true

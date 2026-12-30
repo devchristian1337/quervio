@@ -200,8 +200,14 @@ or database. Query tabs keep their dedicated Rust sessions.
   or columns, including separate Ctrl+click selections, in their displayed order.
   Copy all as Markdown and file exports use the whole Result set.
   Large exports stream on the backend. Truncated cell values cannot be exported
-  as complete data. Excel uses text cells to retain numeric/date precision; the
-  results grid writes the workbook itself, without the Microsoft bridge.
+  as complete data. Both Excel exports freeze and filter the header, alternate
+  row shading and size columns to fit (12–60 characters, wrapping long text).
+  The grid measures the whole result in Rust. The transfer wizard samples up
+  to 512 rows within a bounded memory budget while streaming from SQL Server.
+  SQL numbers and dates use native Excel formats when safe. Text identifiers,
+  formula-like text, numbers beyond 15 digits or decimal places, dates before
+  1900, offsets and sub-millisecond timestamps remain literal text to preserve
+  precision. The grid writes the workbook without the Microsoft bridge.
   CSV rejects formula-like text in cells and column names (including formulas
   hidden behind leading whitespace), rather than changing exported values.
   Signed numeric literals remain supported. Use XLSX for formula-like text.

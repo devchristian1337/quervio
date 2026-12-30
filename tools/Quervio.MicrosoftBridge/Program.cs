@@ -19,7 +19,7 @@ using Microsoft.SqlServer.Management.Smo;
 using Table = Microsoft.SqlServer.Management.Smo.Table;
 
 // NDJSON on standard I/O; connection secrets never appear in process arguments.
-internal static class Program
+internal static partial class Program
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static JsonObject Args = new();
@@ -178,6 +178,32 @@ internal static class Program
             }
             foreach (string number in new[] { "-123", "+123", "-12.50", "+1.2e-3", "-.5", "-1e999" })
                 if (Csv(number) != "\"" + number + "\"") throw new Exception("CSV changed a signed numeric literal.");
+
+            string styled = Path.Combine(directory, "styled.xlsx");
+            string?[] typed = ["00123", "-12.50", "1234567890123456", "2026-12-30T00:00:00.0000000",
+                "2026-12-30T12:15:00.1230000", "2026-12-30T12:15:00.1234567", "12:30:00", new string('W', 90)];
+            var count = WriteWorkbook(styled, ["Code", "Amount", "Id", "Date", "Stamp", "Precise", "Time", "Notes"],
+                Enumerable.Repeat(typed, 512).Append([new string('Z', 100), null, null, null, null, null, null, "end"]),
+                ["varchar", "decimal", "bigint", "date", "datetime", "datetime2", "time", "nvarchar"]);
+            var values = FileRows(styled, out _).ToArray();
+            if (count != 513 || values.Length != 513 || !Equals(values[^1][7], "end")
+                || !Equals(values[^1][0], new string('Z', 100))
+                || !Equals(values[0][0], "00123") || !Equals(values[0][1], -12.5) || !Equals(values[0][2], typed[2])
+                || !Equals(values[0][3], new DateTime(2026, 12, 30))
+                || !Equals(values[0][4], new DateTime(2026, 12, 30, 12, 15, 0, 123))
+                || !Equals(values[0][5], typed[5]) || !Equals(ConvertCell(values[0][6], "time"), new TimeSpan(12, 30, 0)))
+                throw new Exception("Styled Excel export lost a row, type or precision.");
+            using (var doc = SpreadsheetDocument.Open(styled, false))
+            {
+                var error = new DocumentFormat.OpenXml.Validation.OpenXmlValidator().Validate(doc).FirstOrDefault();
+                if (error is not null) throw new Exception("Invalid Excel XML: " + error.Description);
+                var sheet = doc.WorkbookPart!.WorksheetParts.Single().Worksheet;
+                if (sheet.Descendants<Pane>().Single().State?.Value != PaneStateValues.Frozen
+                    || sheet.Descendants<AutoFilter>().Single().Reference?.Value != "A1:H514"
+                    || sheet.Descendants<DocumentFormat.OpenXml.Spreadsheet.Column>().Last().Width?.Value != 60
+                    || !sheet.Descendants<Row>().Take(3).Select(r => r.Elements<Cell>().First().StyleIndex!.Value).SequenceEqual(new uint[] { 1, 2, 3 }))
+                    throw new Exception("Excel formatting or filters missing.");
+            }
 
             string formulaWorkbook = Path.Combine(directory, "formula-text.xlsx");
             WriteWorkbook(formulaWorkbook, formulas, new[] { formulas });
@@ -345,7 +371,7 @@ internal static class Program
                 throw new Exception("UseEntra or SNonEmpty fallback failed.");
             Password = null; LastAccessToken = null; Args = new(); Connection = new();
 
-            Emit(new { type = "result", value = new { tests = 17, status = "passed" } });
+            Emit(new { type = "result", value = new { tests = 18, status = "passed" } });
         }
         finally
         {
@@ -981,7 +1007,8 @@ internal static class Program
             if (Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
             {
                 IEnumerable<string?[]> Rows() { while (reader.Read()) yield return Enumerable.Range(0, reader.FieldCount).Select(i => Exact(reader, i)).ToArray(); }
-                rows = WriteWorkbook(temp, Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray(), Rows());
+                var fields = Enumerable.Range(0, reader.FieldCount);
+                rows = WriteWorkbook(temp, fields.Select(reader.GetName).ToArray(), Rows(), fields.Select(reader.GetDataTypeName).ToArray());
             }
             else
             {
@@ -992,38 +1019,6 @@ internal static class Program
             File.Move(temp, path, true); return new { path, rows, nullToken = @"\N", backslashEscaping = true };
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
-    }
-
-    private static long WriteWorkbook(string path, string[] headers, IEnumerable<string?[]> records)
-    {
-        long index = 0;
-        using var doc = SpreadsheetDocument.Create(path, SpreadsheetDocumentType.Workbook);
-        var workbook = doc.AddWorkbookPart(); workbook.Workbook = new Workbook();
-        var worksheet = workbook.AddNewPart<WorksheetPart>();
-        using (var writer = OpenXmlWriter.Create(worksheet))
-        {
-            writer.WriteStartElement(new Worksheet()); writer.WriteStartElement(new SheetData());
-            void Row(IEnumerable<string?> cells)
-            {
-                writer.WriteStartElement(new Row()); int column = 0;
-                foreach (var text in cells)
-                {
-                    column++; string name = ""; int n = column; while (n > 0) { n--; name = (char)('A' + n % 26) + name; n /= 26; }
-                    if (text is null) writer.WriteElement(new Cell { CellReference = name + (index + 1) });
-                    else
-                    {
-                        if (text.Length > 32767) throw new Exception($"Row {index}, column {name}: Excel cells hold at most 32,767 characters. Export CSV instead.");
-                        writer.WriteElement(new Cell(new InlineString(new Text(ExcelText(text)) { Space = SpaceProcessingModeValues.Preserve })) { DataType = CellValues.InlineString, CellReference = name + (index + 1) });
-                    }
-                }
-                writer.WriteEndElement();
-            }
-            Row(headers);
-            foreach (var record in records) { index++; if (index >= 1048576) throw new Exception("Excel worksheet row limit reached. Export CSV instead."); Row(record); if (index % 2000 == 0) Progress("Exporting exact values as Excel text cells", index); }
-            writer.WriteEndElement(); writer.WriteEndElement();
-        }
-        workbook.Workbook.Append(new Sheets(new Sheet { Id = workbook.GetIdOfPart(worksheet), SheetId = 1, Name = "Data" })); workbook.Workbook.Save();
-        return index;
     }
 
     // Excel stores carriage returns and characters XML cannot hold as _xHHHH_;
