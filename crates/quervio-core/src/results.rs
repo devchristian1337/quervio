@@ -1305,6 +1305,10 @@ impl BitSet {
 #[cfg(test)]
 mod tests {
     use mssql_tds::datatypes::sql_string::SqlString;
+    use proptest::collection::vec;
+    use proptest::option;
+    use proptest::prelude::*;
+    use proptest::sample::select;
 
     use super::*;
 
@@ -1982,5 +1986,106 @@ mod tests {
         assert_eq!(text(5, 0).as_deref(), Some("6"));
         assert_eq!(text(5, 1).as_deref(), Some("Bè"));
         assert!(!data.cell(5, 1).unwrap().clipped);
+    }
+
+    /// Checks that sorting a column of `values`, each text with what it is
+    /// worth, shows them as a stable sort by worth does, NULLs last.
+    fn sorts_by_worth<W: Ord>(kind: ColumnKind, values: &[Option<(String, W)>]) -> Result<(), TestCaseError> {
+        let mut set = ResultSet::new(vec![ResultColumn { name: "V".into(), kind }]);
+        for value in values {
+            let text = |(text, _): &(String, W)| ColumnValues::String(SqlString::from_utf8_string(text.clone()));
+            set.push_row(&[value.as_ref().map_or(ColumnValues::Null, text)], 1000);
+        }
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            let mut expected: Vec<usize> = (0..values.len()).collect();
+            expected.sort_by(|&a, &b| match (&values[a], &values[b]) {
+                (Some((_, a)), Some((_, b))) if direction == SortDirection::Ascending => a.cmp(b),
+                (Some((_, a)), Some((_, b))) => b.cmp(a),
+                (a, b) => a.is_none().cmp(&b.is_none()),
+            });
+            set.sort(Some((0, direction)));
+            let shown: Vec<usize> = (0..values.len()).map(|row| set.stored(row)).collect();
+            prop_assert_eq!(shown, expected, "{:?}", direction);
+        }
+        set.sort(None);
+        prop_assert!((0..values.len()).all(|row| set.stored(row) == row));
+        Ok(())
+    }
+
+    /// An exact number of up to 38 digits and a way to write it. Its worth is
+    /// the integer it is at scale 19. Many differ only in the last digit, where
+    /// f64 cannot tell them apart.
+    fn exact_number() -> impl Strategy<Value = (String, i128)> {
+        const SCALE: u32 = 19;
+        let near = select(vec![0, 10i128.pow(SCALE), 1234567890123456789 * 10i128.pow(SCALE), 10i128.pow(37)]);
+        let worth = prop_oneof![
+            (near, -3..=3i128, select(vec![1, 10i128.pow(SCALE)])).prop_map(|(near, step, unit)| near + step * unit),
+            -(10i128.pow(38) - 1)..10i128.pow(38),
+        ];
+        (worth, any::<bool>(), 0..3usize, any::<bool>()).prop_map(|(worth, negate, zeros, trim)| {
+            let worth = if negate { -worth } else { worth };
+            let (whole, fraction) = (worth.unsigned_abs() / 10u128.pow(SCALE), worth.unsigned_abs() % 10u128.pow(SCALE));
+            let sign = if worth < 0 || (worth == 0 && negate) { "-" } else { "" };
+            let mut text = format!("{sign}{}{whole}.{fraction:019}", "0".repeat(zeros));
+            if trim {
+                text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+            }
+            (text, worth)
+        })
+    }
+
+    /// A datetimeoffset(7) as the grid shows it, worth its UTC instant in
+    /// units of 100 ns. Few instants and many offsets, so local times mislead.
+    fn offset_time() -> impl Strategy<Value = (String, i128)> {
+        let date = |year, month, day| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap().and_time(chrono::NaiveTime::MIN);
+        let near = select(vec![date(2024, 1, 1), date(2024, 3, 1), date(2023, 3, 1), date(1900, 3, 1), date(2000, 2, 29)]);
+        let seconds = prop_oneof![-3..=3i64, -90_000..=90_000i64];
+        let anywhere = (0..3_652_000 * 86_400i64).prop_map(move |seconds| date(1, 1, 2) + chrono::Duration::seconds(seconds));
+        let utc = prop_oneof![
+            3 => (near, seconds).prop_map(|(near, seconds)| near + chrono::Duration::seconds(seconds)),
+            1 => anywhere,
+        ];
+        let ticks = prop_oneof![Just(0), 0..10_000_000i64];
+        (utc, ticks, -14 * 60..=14 * 60i64).prop_map(|(utc, ticks, offset)| {
+            let local = utc + chrono::Duration::minutes(offset);
+            let sign = if offset < 0 { '-' } else { '+' };
+            let (hours, minutes) = (offset.abs() / 60, offset.abs() % 60);
+            let text = format!("{}.{ticks:07} {sign}{hours:02}:{minutes:02}", local.format("%Y-%m-%d %H:%M:%S"));
+            (text, i128::from(utc.and_utc().timestamp()) * 10_000_000 + i128::from(ticks))
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn numbers_sort_by_their_exact_value(values in vec(option::weighted(0.9, exact_number()), 0..40)) {
+            sorts_by_worth(ColumnKind::Number, &values)?;
+        }
+
+        #[test]
+        fn offset_times_sort_by_their_instant(values in vec(option::weighted(0.9, offset_time()), 0..40)) {
+            sorts_by_worth(ColumnKind::Date, &values)?;
+        }
+
+        #[test]
+        fn texts_sort_by_their_lowercase_characters_then_exactly(
+            // Shared beginnings, and characters whose lowercase is another length or ASCII.
+            values in vec(option::weighted(0.9, "(Customer |customer |CUSTOMER 0)?[aAbBkKiI\u{212a}\u{130}ΣσςßÌì\u{0}😀]{0,4}"), 0..40)
+        ) {
+            let values: Vec<_> = values.into_iter().map(|value| value.map(|text: String| {
+                let lowercase: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+                (text.clone(), (lowercase, text))
+            })).collect();
+            sorts_by_worth(ColumnKind::Text, &values)?;
+        }
+
+        #[test]
+        fn text_among_numbers_sorts_after_them(
+            values in vec(option::weighted(0.9, prop_oneof![
+                (-20..20i32).prop_map(|n| (n.to_string(), (false, n, String::new()))),
+                "[0-9]{1,2}[a-z]{1,2}|[g-m]{1,3}".prop_map(|text| (text.clone(), (true, 0, text))),
+            ]), 0..40)
+        ) {
+            sorts_by_worth(ColumnKind::Number, &values)?;
+        }
     }
 }

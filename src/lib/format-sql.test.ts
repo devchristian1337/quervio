@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import cases from "../../crates/quervio-core/src/batch/cases.json";
 import { FormatError, formatRange, formatScript, sameScript, sameTokens, splitOnGo, type LayOut } from "@/lib/format-sql";
 
 // sqruff's own output is tested in crates/quervio-core/src/sql_format.rs;
@@ -146,5 +147,47 @@ describe("sameTokens", () => {
     expect(sameTokens("a /* x /* y */ */ b", "a /* x /* y */ */ b")).toBe(true);
     expect(sameTokens("a /* x /* y */ */ b", "a /* x /* y */ * / b")).toBe(false);
     expect(sameTokens("2 / /* /* */\n*/ 1 AND 0=1 -- */ 1 OR 1=1", "2 / /* /* */\n* / 1 AND 0 = 1 -- */ 1 OR 1=1")).toBe(false);
+  });
+});
+
+// Random scripts with the Batches the Execution's own splitter finds in them,
+// written and checked by crates/quervio-core/src/batch.rs.
+describe("scripts split by Rust", () => {
+  const SPACE = "\\p{White_Space}";
+
+  /** The Batches of `splitOnGo`, as batch.rs counts them. */
+  const batchesOf = (script: string) => {
+    const pieces = splitOnGo(script);
+    const batches: { text: string; firstLine: number; repeat: number }[] = [];
+    let line = 0;
+    pieces.forEach((piece, i) => {
+      if (piece.kind === "go") {
+        line += 1;
+        return;
+      }
+      const next = pieces[i + 1];
+      const count = next?.kind === "go" ? new RegExp(`^${SPACE}*go${SPACE}+(\\d+)`, "iu").exec(next.line)?.[1] : undefined;
+      const repeat = Number(count ?? 1);
+      const blank = new RegExp(`^${SPACE}*$`, "u").test(piece.text);
+      if (!blank && repeat > 0) batches.push({ text: piece.text, firstLine: line, repeat });
+      line += piece.text.split("\n").length - 1;
+    });
+    return batches;
+  };
+
+  it("have the same Batches here", () => {
+    for (const { script, batches } of cases) expect(batchesOf(script), JSON.stringify(script)).toEqual(batches);
+  });
+
+  it("keep their Batches and counts when formatted", async () => {
+    const asWritten: LayOut = async (batches) => batches.map((text) => ({ text, unparsedLine: null }));
+    const code = (script: string) => batchesOf(script).map(({ text, repeat }) => ({ text: text.trim(), repeat }));
+    for (const entry of cases) {
+      // Formatting trims U+FEFF around a Batch, or refuses when that uncovers a GO.
+      const script = entry.script.replace(/\u{feff}/gu, "");
+      const formatted = await format(script, asWritten);
+      expect(code(formatted), JSON.stringify(script)).toEqual(code(script.replace(/\r\n/g, "\n")));
+      expect(await format(formatted, asWritten)).toBe(formatted);
+    }
   });
 });

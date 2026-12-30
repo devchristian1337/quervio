@@ -647,4 +647,21 @@ mod tests {
             assert_eq!(crate::batch::split(sql).len(), 1);
         }
     }
+
+    proptest::proptest! {
+        #[test]
+        fn a_script_without_commands_has_the_batches_of_an_ordinary_run(
+            script in crate::batch::generated::script()
+        ) {
+            let steps: Vec<_> = prepare(&script.text, None, 0, false).unwrap().steps.into_iter().map(|step| {
+                let Step::Sql { sql, lines, repeat } = step else { panic!("not SQL") };
+                (sql.trim_end().to_string(), lines[0].line - 1, repeat)
+            }).collect();
+            // SQLCMD mode ends every line with \n.
+            let batches: Vec<_> = script.batches.iter().map(|batch| {
+                (batch.text.replace("\r\n", "\n").trim_end().to_string(), batch.first_line, batch.repeat)
+            }).collect();
+            proptest::prop_assert_eq!(steps, batches);
+        }
+    }
 }

@@ -448,6 +448,8 @@ mod tests {
 
     use mssql_tds::datatypes::column_values::ColumnValues;
     use mssql_tds::datatypes::sql_string::SqlString;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
 
     use super::*;
     use crate::results::SortDirection;
@@ -682,5 +684,133 @@ mod tests {
     fn columns_are_named_like_excel() {
         let names = [0, 25, 26, 51, 52, 701, 702, 16_383].map(column_letters);
         assert_eq!(names, ["A", "Z", "AA", "AZ", "BA", "ZZ", "AAA", "XFD"]);
+    }
+
+    /// The text Excel shows for the number `value` in style `xf` of the
+    /// workbook, by its number format: digits, or a serial of the 1900 calendar.
+    fn shown(xf: usize, value: f64) -> String {
+        let styles = roxmltree::Document::parse(STYLES).unwrap();
+        let formats = styles.descendants().find(|n| n.has_tag_name(("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "cellXfs"))).unwrap();
+        let id = formats.children().filter(|n| n.is_element()).nth(xf).unwrap().attribute("numFmtId").unwrap();
+        let format = styles.descendants()
+            .find(|n| n.tag_name().name() == "numFmt" && n.attribute("numFmtId") == Some(id)).unwrap()
+            .attribute("formatCode").unwrap();
+        if format.starts_with('0') {
+            let scale = format.split_once('.').map_or(0, |(_, zeros)| zeros.len());
+            return format!("{value:.scale$}");
+        }
+        let millis = (value * 86_400_000.0).round() as i64;
+        let (day, millis) = (millis / 86_400_000, millis % 86_400_000);
+        let mut text = String::new();
+        if format.starts_with("yyyy-mm-dd") {
+            assert_ne!(day, 60, "1900-02-29 is no date");
+            let date = chrono::NaiveDate::from_ymd_opt(1899, 12, 31).unwrap() + chrono::Days::new((day - i64::from(day > 60)) as u64);
+            text += &date.format("%Y-%m-%d").to_string();
+        }
+        if format.contains("hh:mm:ss") {
+            let seconds = millis / 1000;
+            let gap = if text.is_empty() { "" } else { " " };
+            text += &format!("{gap}{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        }
+        if format.ends_with(".000") {
+            text += &format!(".{:03}", millis % 1000);
+        } else {
+            assert_eq!(millis % 1000, 0, "{format} hides milliseconds");
+        }
+        text
+    }
+
+    /// A decimal as SQL Server prints it, often near the 15 digits Excel keeps.
+    fn number() -> impl Strategy<Value = String> {
+        let whole = prop_oneof![Just("0".to_string()), "[1-9][0-9]{0,8}", "[1-9][0-9]{0,37}"];
+        let fraction = prop_oneof![Just(String::new()), "\\.0{1,4}", "\\.[0-9]{1,8}", "\\.[0-9]{1,38}"];
+        ("-?", whole, fraction).prop_map(|(sign, whole, fraction)| sign + &whole + &fraction)
+    }
+
+    /// A date, a time, both, or both with an offset, at every SQL scale.
+    fn temporal() -> impl Strategy<Value = String> {
+        let day = |from, to| (chrono::NaiveDate::from_ymd_opt(from, 1, 1).unwrap(), chrono::NaiveDate::from_ymd_opt(to, 12, 31).unwrap());
+        let date = |(from, to): (chrono::NaiveDate, chrono::NaiveDate)| {
+            (0..=(to - from).num_days()).prop_map(move |days| (from + chrono::Duration::days(days)).to_string())
+        };
+        // Around the day Excel makes up, the ordinary years, and all of them.
+        let date = prop_oneof![date(day(1899, 1900)), date(day(1950, 2050)), date(day(1, 9999))];
+        let fraction = prop_oneof![Just(String::new()), "\\.[0-9]{1,3}", "\\.[0-9]{3}0{1,4}", "\\.[0-9]{4,7}"];
+        let clock = (0..24u32, 0..60u32, 0..60u32, fraction).prop_map(|(h, m, s, f)| format!("{h:02}:{m:02}:{s:02}{f}"));
+        (date, clock, 0..4).prop_map(|(date, clock, parts)| match parts {
+            0 => date,
+            1 => clock,
+            2 => format!("{date} {clock}"),
+            _ => format!("{date} {clock} +02:00"),
+        })
+    }
+
+    proptest! {
+        /// Whatever a cell becomes, it still reads as the value SQL Server sent.
+        #[test]
+        fn every_cell_shows_the_value_it_was_given(
+            rows in vec((
+                // Not `_xHHHH` right before a control character: its own escape
+                // then completes the literal one, and Excel misreads both.
+                proptest::option::of(".{0,12}|(_x[0-9A-Fa-f]{4}_|[\\x00-\\x1f\u{fffe}\u{ffff}&<>]){0,4}"),
+                proptest::option::of(number()),
+                proptest::option::of(temporal()),
+            ), 1..12)
+        ) {
+            let kinds = [ColumnKind::Text, ColumnKind::Number, ColumnKind::Date];
+            let mut set = ResultSet::new(kinds.map(|kind| ResultColumn { name: format!("{kind:?}"), kind }).into());
+            let rows: Vec<[Option<String>; 3]> = rows.into_iter().map(|(a, b, c)| [a, b, c]).collect();
+            for row in &rows {
+                set.push_row(&row.clone().map(|text| {
+                    text.map_or(ColumnValues::Null, |text| ColumnValues::String(SqlString::from_utf8_string(text)))
+                }), 1024);
+            }
+            let file = workbook(&set);
+            let inline = read(file.clone());
+            let mut xml = String::new();
+            zip::ZipArchive::new(Cursor::new(file)).unwrap()
+                .by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+            let sheet = roxmltree::Document::parse(&xml).unwrap();
+            let mut cells = sheet.descendants().filter(|n| n.tag_name().name() == "c").skip(kinds.len());
+            for (number, row) in rows.iter().enumerate() {
+                for (column, given) in row.iter().enumerate() {
+                    let cell = cells.next().unwrap();
+                    let Some(value) = cell.children().find(|n| n.tag_name().name() == "v") else {
+                        prop_assert_eq!(&inline[number + 1][column], given);
+                        continue;
+                    };
+                    let value = value.text().unwrap().parse().unwrap();
+                    let shown = shown(cell.attribute("s").unwrap().parse().unwrap(), value);
+                    let given = given.as_deref().unwrap();
+                    if kinds[column] == ColumnKind::Date && given.contains('.') {
+                        // The format always has three decimals; SQL has the column's scale.
+                        prop_assert_eq!(shown.trim_end_matches('0'), given.trim_end_matches('0'));
+                    } else {
+                        prop_assert_eq!(shown, given);
+                    }
+                }
+            }
+        }
+
+        /// Text is the fallback only for what Excel would round or misread.
+        #[test]
+        fn numbers_are_native_when_excel_has_the_digits(text in number()) {
+            let digits = text.trim_start_matches('-');
+            // Every decimal counts, zeros too: the cell keeps the column's scale.
+            let kept = digits.trim_start_matches('0').bytes().filter(u8::is_ascii_digit).count();
+            let negative_zero = text.starts_with('-') && !text.bytes().any(|b| (b'1'..=b'9').contains(&b));
+            prop_assert_eq!(values::number_scale(&text).is_some(), kept <= 15 && !negative_zero);
+        }
+
+        #[test]
+        fn dates_and_times_are_native_when_excel_has_the_instant(text in temporal()) {
+            let fraction = text.split_once('.').map_or("", |(_, fraction)| fraction);
+            let dated = text.as_bytes()[4] == b'-';
+            let sub_millisecond = fraction.len() > 3 && fraction[3..].contains(|c| c != '0');
+            // From serial 1,000,000 a double shown with 15 digits has no milliseconds.
+            let far = dated && text[..10] > *"4637-11-25" && fraction.contains(|c| c != '0');
+            let excel_has_it = !text.contains('+') && !(dated && text[..4] < *"1900") && !sub_millisecond && !far;
+            prop_assert_eq!(values::temporal(&text).is_some(), excel_has_it);
+        }
     }
 }
