@@ -28,7 +28,7 @@ internal static partial class Program
             case "datetimeoffset":
                 return (6, null);
             case "date" or "datetime" or "datetime2" or "smalldatetime":
-                if (!DateTime.TryParseExact(text, "yyyy-MM-dd'T'HH:mm:ss.fffffff", Invariant,
+                if (!DateTime.TryParseExact(text, type == "date" ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss.FFFFFFF", Invariant,
                     DateTimeStyles.None, out var date) || date.Year < 1900 || date.Ticks % TimeSpan.TicksPerMillisecond != 0)
                     return (6, null);
                 double serial = date.ToOADate();

@@ -208,6 +208,9 @@ or database. Query tabs keep their dedicated Rust sessions.
   formula-like text, numbers beyond 15 digits or decimal places, dates before
   1900, offsets and sub-millisecond timestamps remain literal text to preserve
   precision. The grid writes the workbook without the Microsoft bridge.
+  Exports from the grid and from the transfer wizard write each SQL value with
+  the text the grid shows. The Rust tests and the helper self-test check this on
+  the same cases, in `crates/quervio-core/src/format/cases.json`.
   CSV rejects formula-like text in cells and column names (including formulas
   hidden behind leading whitespace), rather than changing exported values.
   Signed numeric literals remain supported. Use XLSX for formula-like text.
@@ -268,7 +271,8 @@ Browser tests use the explicitly labelled `?mock` development server. They verif
 tool rendering, previews, preserved drafts, polling suspension, plan rendering and
 desktop layout; they do not certify server operations. The helper self-test checks
 CSV/Excel round trips, NULL versus empty strings, Unicode, decimal(38), binary
-conversion, formula rejection/text cells and DACPAC snapshot/hash consistency
+conversion, formula rejection/text cells, the text of SQL values shared with the
+results grid and DACPAC snapshot/hash consistency
 without connecting to SQL Server.
 
 SQL integration tests remain opt-in and use only `QUERVIO_TEST_*` settings. The

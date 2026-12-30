@@ -241,6 +241,89 @@ mod tests {
         );
     }
 
+    /// The Microsoft bridge reads the same cases in its self-test: a table
+    /// exported from Tools and one exported from the grid hold the same text.
+    #[test]
+    fn values_read_as_in_the_cases_shared_with_the_bridge() {
+        use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+        use mssql_tds::datatypes::column_values::{SqlDate, SqlMoney, SqlSmallMoney};
+        use mssql_tds::datatypes::decoder::DecimalParts;
+        use mssql_tds::datatypes::sql_string::SqlString;
+
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Case {
+            r#type: String,
+            #[serde(default)]
+            scale: u8,
+            #[serde(default)]
+            value: String,
+            #[serde(default)]
+            days: i32,
+            #[serde(default)]
+            ticks: u32,
+            text: String,
+        }
+
+        fn days_since(epoch: i32, date: NaiveDate) -> u32 {
+            (date - NaiveDate::from_ymd_opt(epoch, 1, 1).unwrap()).num_days() as u32
+        }
+        fn time(time: NaiveTime, scale: u8) -> SqlTime {
+            let seconds = u64::from(time.num_seconds_from_midnight());
+            let ticks = seconds * TICKS_PER_SECOND + u64::from(time.nanosecond()) / 100;
+            SqlTime { time_nanoseconds: ticks, scale }
+        }
+        fn datetime2(value: NaiveDateTime, scale: u8) -> SqlDateTime2 {
+            SqlDateTime2 { days: days_since(1, value.date()), time: time(value.time(), scale) }
+        }
+
+        let cases: Vec<Case> = serde_json::from_str(include_str!("format/cases.json")).unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let v = case.value.as_str();
+            let value = match case.r#type.as_str() {
+                "bit" => ColumnValues::Bit(v == "1"),
+                "tinyint" => ColumnValues::TinyInt(v.parse().unwrap()),
+                "smallint" => ColumnValues::SmallInt(v.parse().unwrap()),
+                "int" => ColumnValues::Int(v.parse().unwrap()),
+                "bigint" => ColumnValues::BigInt(v.parse().unwrap()),
+                "decimal" => ColumnValues::Decimal(DecimalParts::from_string(v, 38, case.scale).unwrap()),
+                "money" => {
+                    let scaled: i64 = v.parse().unwrap();
+                    ColumnValues::Money(SqlMoney::from((scaled as i32, (scaled >> 32) as i32)))
+                }
+                "smallmoney" => ColumnValues::SmallMoney(SqlSmallMoney::from(v.parse::<i32>().unwrap())),
+                "float" => ColumnValues::Float(v.parse().unwrap()),
+                "real" => ColumnValues::Real(v.parse().unwrap()),
+                "date" => ColumnValues::Date(SqlDate::create(days_since(1, v.parse().unwrap())).unwrap()),
+                "smalldatetime" => {
+                    let value: NaiveDateTime = v.parse().unwrap();
+                    ColumnValues::SmallDateTime(SqlSmallDateTime {
+                        days: days_since(1900, value.date()) as u16,
+                        time: (value.num_seconds_from_midnight() / 60) as u16,
+                    })
+                }
+                "datetime" => ColumnValues::DateTime(SqlDateTime { days: case.days, time: case.ticks }),
+                "datetime2" => ColumnValues::DateTime2(datetime2(v.parse().unwrap(), case.scale)),
+                "datetimeoffset" => {
+                    let value = DateTime::parse_from_rfc3339(v).unwrap();
+                    ColumnValues::DateTimeOffset(SqlDateTimeOffset {
+                        datetime2: datetime2(value.naive_utc(), case.scale),
+                        offset: (value.offset().local_minus_utc() / 60) as i16,
+                    })
+                }
+                "time" => ColumnValues::Time(time(v.parse().unwrap(), case.scale)),
+                "uniqueidentifier" => ColumnValues::Uuid(v.parse().unwrap()),
+                "varbinary" => ColumnValues::Bytes(
+                    (0..v.len()).step_by(2).map(|at| u8::from_str_radix(&v[at..at + 2], 16).unwrap()).collect(),
+                ),
+                "nvarchar" => ColumnValues::String(SqlString::from_utf8_string(v.into())),
+                other => panic!("no such type in the cases: {other}"),
+            };
+            assert_eq!(text(value).as_deref(), Some(case.text.as_str()), "{} {v}", case.r#type);
+        }
+    }
+
     #[test]
     fn money_has_four_decimals() {
         let mut out = String::new();

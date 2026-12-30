@@ -180,8 +180,8 @@ internal static partial class Program
                 if (Csv(number) != "\"" + number + "\"") throw new Exception("CSV changed a signed numeric literal.");
 
             string styled = Path.Combine(directory, "styled.xlsx");
-            string?[] typed = ["00123", "-12.50", "1234567890123456", "2026-12-30T00:00:00.0000000",
-                "2026-12-30T12:15:00.1230000", "2026-12-30T12:15:00.1234567", "12:30:00", new string('W', 90)];
+            string?[] typed = ["00123", "-12.50", "1234567890123456", "2026-12-30",
+                "2026-12-30 12:15:00.123", "2026-12-30 12:15:00.1234567", "12:30:00", new string('W', 90)];
             var count = WriteWorkbook(styled, ["Code", "Amount", "Id", "Date", "Stamp", "Precise", "Time", "Notes"],
                 Enumerable.Repeat(typed, 512).Append([new string('Z', 100), null, null, null, null, null, null, "end"]),
                 ["varchar", "decimal", "bigint", "date", "datetime", "datetime2", "time", "nvarchar"]);
@@ -371,7 +371,10 @@ internal static partial class Program
                 throw new Exception("UseEntra or SNonEmpty fallback failed.");
             Password = null; LastAccessToken = null; Args = new(); Connection = new();
 
-            Emit(new { type = "result", value = new { tests = 18, status = "passed" } });
+            // Test 19: SQL values read as in the results grid, from the cases its Rust tests use.
+            TestValueText();
+
+            Emit(new { type = "result", value = new { tests = 19, status = "passed" } });
         }
         finally
         {
@@ -969,13 +972,6 @@ internal static partial class Program
         _ => typeof(string)
     };
 
-    private static string? Exact(SqlDataReader reader, int i)
-    {
-        if (reader.IsDBNull(i)) return null;
-        if (reader.GetDataTypeName(i) is "decimal" or "numeric") return reader.GetSqlDecimal(i).ToString();
-        object value = reader.GetValue(i);
-        return value switch { byte[] b => "0x" + Convert.ToHexString(b), DateTime date => date.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", Invariant), DateTimeOffset date => date.ToString("O", Invariant), TimeSpan time => time.ToString("c", Invariant), bool bit => bit ? "1" : "0", IFormattable f => f.ToString(null, Invariant), _ => value.ToString() };
-    }
     private static bool IsSpreadsheetFormula(string text)
     {
         int first = 0;
