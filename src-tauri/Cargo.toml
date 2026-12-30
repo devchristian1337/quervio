@@ -3,6 +3,7 @@ name = "quervio"
 description = "SQL Server management tool"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary

@@ -3,6 +3,7 @@ name = "quervio-core"
 description = "Quervio domain logic, independent of Tauri"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 encoding_rs.workspace = true

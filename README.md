@@ -27,6 +27,7 @@ Linux packaging, requirements and the actual verification scope are documented i
 [Linux support](docs/linux.md). Linux support does not imply compatibility with
 every historical distribution or with Windows-only certificate operations.
 
+- License: [MIT](LICENSE). Bundled fonts and Microsoft components keep their own licenses.
 - Privacy policy: [PRIVACY.md](PRIVACY.md)
 - Domain language: [GLOSSARY.md](GLOSSARY.md)
 - Architecture decisions: [docs/adr](docs/adr)

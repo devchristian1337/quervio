@@ -51,5 +51,11 @@ riprendendo il manifest precedente con il nuovo URL e lo SHA256. Richiede:
   che lo legge dallo standard input. Senza `workflow` la sincronizzazione del fork
   fallisce con errore 422 quando winget-pkgs ha modificato i propri workflow.
 
+I manifest fino alla 0.1.47 in winget-pkgs riportano `License: Proprietary`. Il
+workflow riprende i metadati del manifest precedente: nella pull request della
+prossima versione imposta a mano `License: MIT` e `LicenseUrl` come in
+`0.1.35/devchristian1337.Quervio.locale.en-US.yaml`. Le versioni successive li
+ereditano.
+
 Per inviare di nuovo una release già pubblicata: Actions › WinGet › Run workflow,
 con il tag (per esempio `v0.1.36`).
