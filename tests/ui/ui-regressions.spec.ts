@@ -520,6 +520,30 @@ test("Maintenance rejects imported flow missing time without corrupting form sta
   await expect(page.getByLabel("Agent job name", { exact: true })).toHaveValue("");
 });
 
+test("Tools menu leaves focus in a field reached while it closes", async ({ page }) => {
+  await gotoMock(page);
+  // Holds the exit animation long enough to focus the field during it.
+  await page.addStyleTag({
+    content: `[data-slot="dropdown-menu-content"][data-state="closed"] { animation-duration: 3s !important; }`,
+  });
+  await openTool(page, "Extended Events / Profiler");
+
+  const menu = page.locator('[data-slot="dropdown-menu-content"]');
+  const sessionName = page.getByLabel("Session name", { exact: true });
+  await sessionName.focus();
+  await expect(menu).toHaveAttribute("data-state", "closed");
+  await expect(menu).toHaveCount(0);
+  // Radix moves focus in a timeout after the menu is gone.
+  await page.waitForTimeout(100);
+  await expect(sessionName).toBeFocused();
+
+  // With focus nowhere else, it still goes back to the button.
+  await page.getByRole("button", { name: "Tools", exact: true }).press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Tools", exact: true })).toBeFocused();
+});
+
 test("ExtendedEvents disables actions on empty session name and reads .xel only on Read file click", async ({ page }) => {
   await gotoMock(page);
   await openTool(page, "Extended Events / Profiler");
