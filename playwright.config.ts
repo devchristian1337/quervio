@@ -13,7 +13,8 @@ const executablePath =
 export default defineConfig({
   testDir: "./tests/ui",
   outputDir: "./target/ui-test-results",
-  workers: 3,
+  // GitHub's runners are no faster with more, only less steady.
+  workers: process.env.CI ? 1 : 3,
   timeout: 30000,
   use: {
     baseURL: "http://127.0.0.1:1420",

@@ -143,7 +143,9 @@ const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(
                     "flex h-7 cursor-pointer items-center justify-center rounded-md px-3 text-sm leading-5 font-medium whitespace-nowrap transition-colors duration-300 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                     selected ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                   )}
-                  onMouseEnter={() => setHoveredIndex(index)}
+                  // Not onMouseEnter: React skips it when the element the pointer
+                  // was on has been removed, such as a panel that finished loading.
+                  onMouseOver={() => setHoveredIndex(index)}
                   onMouseLeave={() => setHoveredIndex(null)}
                   onClick={() => select(index)}
                 >

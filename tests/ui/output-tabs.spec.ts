@@ -28,3 +28,18 @@ test("output underline and hover highlight align with their tabs", async ({ page
   }
   await page.screenshot({ path: "target/ui-test-results/output-tabs.png" });
 });
+
+test("a tab uncovered under the pointer is highlighted", async ({ page }) => {
+  await page.goto("/?mock", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "Output", exact: true });
+  const tab = tabs.getByRole("tab", { name: "Messages", exact: true });
+  // What the browser sends when the element the pointer was on has gone, such
+  // as a panel that finished loading: no mouseout, only this.
+  await tab.evaluate((element) => {
+    element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: element.closest("section") }));
+  });
+  const hover = tabs.locator("..").locator(":scope > div").nth(0);
+  await expect(hover).toHaveCSS("opacity", "1");
+  await expect.poll(() => horizontalAlignment(hover, tab)).toBeLessThanOrEqual(1);
+});
