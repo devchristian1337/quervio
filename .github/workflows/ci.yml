@@ -1,8 +1,9 @@
 name: Checks
 
+# A pull request runs once, on what the merge would give; other branches run by hand.
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -44,6 +45,8 @@ jobs:
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev libkrb5-dev libodbc2
       - name: Rust toolchain
         run: rustup update stable --no-self-update
+      # Compiled dependencies only: Quervio's own crates are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Frontend unit tests
@@ -56,8 +59,6 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features test-profile
       - name: Desktop executable build
         run: cargo build --locked --workspace
-      - name: Install browser
-        run: pnpm exec playwright install --with-deps chromium
       - name: Browser interaction tests (mock)
         run: pnpm test:ui
       - name: Windows Microsoft bridge
@@ -98,6 +99,8 @@ jobs:
           sudo apt-get install -y pkg-config libssl-dev libdbus-1-dev libkrb5-dev
       - name: Rust toolchain
         run: rustup update stable --no-self-update
+      # Compiled dependencies only: Quervio's own crates are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Dedicated SQL Server integration tests
         env:
           TEST_SQL_VERSION: ${{ matrix.version }}
@@ -139,6 +142,8 @@ jobs:
           sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev libkrb5-dev libicu-dev libsecret-1-0 libodbc2 webkit2gtk-driver xvfb dbus-x11 gnome-keyring
       - name: Rust toolchain
         run: rustup update stable --no-self-update
+      # Compiled dependencies only: Quervio's own crates are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install tauri-driver
         run: cargo install tauri-driver --version 2.1.0 --locked
       - name: Install frontend dependencies

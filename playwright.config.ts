@@ -1,17 +1,19 @@
 import { defineConfig } from "@playwright/test";
 import { existsSync } from "node:fs";
 import process from "node:process";
+// An installed browser, which GitHub's runners have too: nothing to download.
 const executablePath =
   process.env.QUERVIO_BROWSER ??
-  (process.env.CI ? undefined : [
+  [
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-  ].find(existsSync));
+    "/usr/bin/google-chrome",
+  ].find(existsSync);
 export default defineConfig({
   testDir: "./tests/ui",
   outputDir: "./target/ui-test-results",
-  workers: 1,
+  workers: 3,
   timeout: 30000,
   use: {
     baseURL: "http://127.0.0.1:1420",
