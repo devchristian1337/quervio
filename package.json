@@ -2,6 +2,7 @@
   "name": "quervio",
   "private": true,
   "version": "0.1.47",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
