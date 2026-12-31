@@ -47,24 +47,27 @@ const Tabs = React.forwardRef<HTMLDivElement, TabsProps>(
       return { left: tabBox.left - listBox.left - list.clientLeft, width: tabBox.width }
     }
 
-    useLayoutEffect(() => {
-      if (hoveredIndex !== null) setHoverBox(boxOf(hoveredIndex))
-    }, [hoveredIndex])
-
-    // Again whenever a label or the bar's size changes.
+    // Again whenever a tab or the bar changes size: a new label, or the
+    // interface's font arriving after the first paint.
     useLayoutEffect(() => {
       // Kept when unchanged: a new object would draw the bar again for nothing.
-      const place = () => {
-        const next = boxOf(activeIndex)
-        setActiveBox((box) =>
+      const update = (setBox: typeof setActiveBox, index: number) => {
+        const next = boxOf(index)
+        setBox((box) =>
           box && next && box.left === next.left && box.width === next.width ? box : next,
         )
       }
+      const place = () => {
+        update(setActiveBox, activeIndex)
+        if (hoveredIndex !== null) update(setHoverBox, hoveredIndex)
+      }
       place()
       const observer = new ResizeObserver(place)
-      if (listRef.current) observer.observe(listRef.current)
+      for (const element of [listRef.current, ...tabRefs.current]) {
+        if (element) observer.observe(element)
+      }
       return () => observer.disconnect()
-    }, [activeIndex, tabs])
+    }, [activeIndex, hoveredIndex, tabs])
 
     useLayoutEffect(() => {
       if (activeBox && !placed) requestAnimationFrame(() => setPlaced(true))

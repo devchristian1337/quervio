@@ -22,11 +22,10 @@ if [[ "${QUERVIO_PRIVATE_NATIVE_TEST:-}" != 1 ]]; then
   export XDG_RUNTIME_DIR="$profile/runtime"
   export GNOME_KEYRING_CONTROL="$profile/keyring-control"
   export TMPDIR="$profile/tmp"
-  # The session bus starts before the display, so no portal with a window can
-  # run: with none listed, the desktop portal does not try each of them.
-  export XDG_DESKTOP_PORTAL_DIR="$profile/no-portals"
-  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" "$XDG_DESKTOP_PORTAL_DIR"
-  dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
+  export XDG_DESKTOP_PORTAL_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../tests/native/portals" && pwd)"
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
+  # The display first: what the session bus starts, such as the portal, needs it.
+  xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- \
     env QUERVIO_PRIVATE_NATIVE_TEST=1 bash "$0" "$@"
   exit $?
 fi

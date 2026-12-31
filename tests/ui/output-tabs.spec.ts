@@ -43,3 +43,21 @@ test("a tab uncovered under the pointer is highlighted", async ({ page }) => {
   await expect(hover).toHaveCSS("opacity", "1");
   await expect.poll(() => horizontalAlignment(hover, tab)).toBeLessThanOrEqual(1);
 });
+
+test("hover highlight and underline follow a tab that changes width under the pointer", async ({ page }) => {
+  await page.goto("/?mock", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "Output", exact: true });
+  const tab = tabs.getByRole("tab", { name: "Messages", exact: true });
+  const decorations = tabs.locator("..").locator(":scope > div");
+  await tab.click();
+  await expect.poll(() => horizontalAlignment(decorations.nth(0), tab)).toBeLessThanOrEqual(1);
+  const before = (await tab.boundingBox())!.width;
+
+  // As when the interface's font arrives after the first paint. Not by delaying
+  // the font: where Inter is installed, the fallback is as wide.
+  await page.addStyleTag({ content: '[role="tab"] { letter-spacing: 1px; }' });
+  expect((await tab.boundingBox())!.width).toBeGreaterThan(before + 1);
+  await expect.poll(() => horizontalAlignment(decorations.nth(0), tab)).toBeLessThanOrEqual(1);
+  await expect.poll(() => horizontalAlignment(decorations.nth(1), tab)).toBeLessThanOrEqual(1);
+});

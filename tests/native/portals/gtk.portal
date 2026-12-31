@@ -1,0 +1,7 @@
+# The desktop portals of the headless Linux tests (XDG_DESKTOP_PORTAL_DIR): only
+# Settings, without which the portal warns. None of the others is used, and
+# Camera would look for PipeWire.
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.gtk
+Interfaces=org.freedesktop.impl.portal.Settings;
+UseIn=gnome
