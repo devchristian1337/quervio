@@ -60,6 +60,7 @@ body:
       label: Authentication type
       description: The one selected in the connection dialog.
       options:
+        - Not specified
         - SQL Server Authentication
         - Windows Authentication
         - Microsoft Entra (interactive)
