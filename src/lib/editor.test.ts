@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const tauriWriteText = vi.fn(async () => {});
 const tauriReadText = vi.fn(async () => "");
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
-  writeText: tauriWriteText,
-  readText: tauriReadText,
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (command: string, args: { text: string }) =>
+    command === "clipboard_write" ? (tauriWriteText as (text: string) => Promise<void>)(args.text) : tauriReadText(),
+  Channel: class {},
 }));
 
 const { copySelection, cutSelection, pasteClipboard, registerEditor } = await import("@/lib/editor");
@@ -17,7 +18,7 @@ afterEach(() => {
 });
 
 describe("editor clipboard helpers", () => {
-  it("uses navigator.clipboard.writeText outside Tauri instead of invoking the Tauri plugin", async () => {
+  it("uses navigator.clipboard.writeText outside Tauri instead of invoking Rust", async () => {
     const browserWriteText = vi.fn(async () => {});
     vi.stubGlobal("window", {});
     vi.stubGlobal("navigator", { clipboard: { writeText: browserWriteText } });

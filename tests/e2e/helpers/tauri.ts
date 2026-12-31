@@ -277,7 +277,7 @@ async function describeFailedPaste(expected: string): Promise<string> {
   const failed = (error: unknown) => `not read: ${error instanceof Error ? error.message : String(error)}`;
   const page = await browser.execute(pasteState).catch(failed);
   // The length alone: enough to tell, and a clipboard is not for a log.
-  const clipboard = await invokeTauri<string>("plugin:clipboard-manager|read_text").then(
+  const clipboard = await invokeTauri<string>("clipboard_read").then(
     (text) => (text === expected ? `the expected ${expected.length} characters` : `${text.length} other characters, ${expected.length} expected`),
     failed,
   );
@@ -291,7 +291,7 @@ async function describeFailedPaste(expected: string): Promise<string> {
 export async function typeInMonaco(sql: string): Promise<void> {
   const editor = await browser.$(".monaco-editor");
   await editor.waitForDisplayed({ timeout: 15000 });
-  await invokeTauri("plugin:clipboard-manager|write_text", { text: sql });
+  await invokeTauri("clipboard_write", { text: sql });
   await browser.execute(recordPaste);
   await editor.click();
   await browser.pause(100);

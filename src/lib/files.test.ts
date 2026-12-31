@@ -11,6 +11,7 @@ vi.mock("@/lib/api", async (original) => ({
     closeQuery: vi.fn(async () => {}),
     endTransactions: vi.fn(async () => ({ remaining: 0, sessionClosed: null })),
     fileWrite: vi.fn(async () => {}),
+    saveFolder: vi.fn(async () => null),
   },
 }));
 

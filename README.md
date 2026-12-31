@@ -78,11 +78,13 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 - SQL Server 2012, 2014, 2016 and 2017
 - SQL Server on Windows with Windows authentication
 - Azure SQL Database and Azure SQL Managed Instance, with SQL or Microsoft Entra sign-in
-- On Linux: Kerberos, Microsoft Entra, specific ODBC drivers, Wayland sessions, and distributions other than the Ubuntu used for builds
+- On Linux: Kerberos, Microsoft Entra, specific ODBC drivers, and distributions other than the Ubuntu used for builds and tests
+- On Wayland: desktops other than GNOME, real GPUs and more than one monitor
 - DEB and RPM packages: the release workflow builds them but starts only the AppImage and the Flatpak
 
 **Linux.**
 
+- Wayland was tested on 31 December 2026 with the x64 Flatpak and AppImage in a GNOME 46 session on Ubuntu 24.04, on a virtual display with software rendering. Details in [compatibility](docs/compatibility.md#linux-packages-on-wayland).
 - There is no automatic update: install the newer package. Windows updates itself.
 - Saving passwords needs an unlocked Secret Service keyring, such as GNOME Keyring or KWallet.
 - Creating and rotating Always Encrypted keys, and encrypting existing columns, work only on Windows.

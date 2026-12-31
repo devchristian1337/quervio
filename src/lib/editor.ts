@@ -2,7 +2,7 @@
 // reachable from shortcuts and the Messages panel without prop drilling.
 import type * as Monaco from "monaco-editor";
 import type { editor } from "monaco-editor";
-import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { readText, writeText } from "@/lib/clipboard";
 import type { Script } from "@/stores/queries";
 
 let current: editor.IStandaloneCodeEditor | null = null;
@@ -29,8 +29,7 @@ export async function copySelection() {
   const model = current?.getModel();
   if (!selection || selection.isEmpty() || !model) return;
   const text = model.getValueInRange(selection);
-  if (inTauri()) await writeText(text);
-  else await navigator.clipboard.writeText(text);
+  await writeText(text);
 }
 
 export async function cutSelection() {
@@ -53,7 +52,7 @@ export async function pasteClipboard() {
   const selection = editor?.getSelection();
   if (!editor || !model || !selection) return;
   const version = model.getVersionId();
-  const text = inTauri() ? await readText() : await navigator.clipboard.readText();
+  const text = await readText();
   if (!text || current !== editor || editor.getModel() !== model || model.getVersionId() !== version) return;
   if (!editor.getSelection()?.equalsSelection(selection)) return;
   editor.focus();
@@ -71,11 +70,6 @@ export function selectAll() {
 export function formatInEditor(selectionOnly: boolean) {
   current?.focus();
   void current?.getAction(selectionOnly ? "editor.action.formatSelection" : "editor.action.formatDocument")?.run();
-}
-
-// Absent in a plain browser and in the dev mock.
-function inTauri() {
-  return Boolean((window as { __TAURI_INTERNALS__?: { metadata?: unknown } }).__TAURI_INTERNALS__?.metadata);
 }
 
 /** Dismiss completion and read the selection, or the whole script, for execution. */

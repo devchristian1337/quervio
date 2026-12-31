@@ -6,12 +6,11 @@
 // not lost; a second press just copies again.
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
-import { isTauri } from "@tauri-apps/api/core";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/flexnative-tooltip";
 import { toast } from "@/components/ui/basic-toast";
 import { errorMessage } from "@/lib/api";
+import { writeText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 type CopyButtonProps = Omit<ComponentProps<typeof Button>, "onClick" | "children"> & {
@@ -29,10 +28,8 @@ export function CopyButton({ text, label, children, variant = "ghost", size, cla
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const copy = async () => {
-    const value = typeof text === "function" ? text() : text;
     try {
-      if (isTauri()) await writeText(value);
-      else await navigator.clipboard.writeText(value);
+      await writeText(typeof text === "function" ? text() : text);
       setCopied(true);
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopied(false), 1500);

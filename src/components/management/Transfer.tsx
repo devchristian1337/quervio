@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { save } from "@/lib/save-dialog";
 import { type Context, type DataTable } from "@/lib/management-api";
 import { cn } from "@/lib/utils";
 import {

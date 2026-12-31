@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { save } from "@/lib/save-dialog";
 import { api, errorMessage } from "@/lib/api";
 import { quoteName as n, sqlLiteral as l, type Context } from "@/lib/management-api";
 import {
@@ -571,6 +572,8 @@ function newTask(): MaintenanceTask {
     days: 30,
   };
 }
+const TASK_DRAG = "application/x-quervio-task";
+
 export function Maintenance({
   context,
   agentAvailable,
@@ -678,7 +681,10 @@ export function Maintenance({
             <button
               key={item.id}
               draggable
-              onDragStart={() => {
+              onDragStart={(e) => {
+                // Without data WebKitGTK on Wayland never drops. The app's own
+                // type, so that a text field does not take it as text.
+                e.dataTransfer.setData(TASK_DRAG, String(index));
                 dragged.current = index;
               }}
               onDragOver={(e) => e.preventDefault()}

@@ -167,6 +167,8 @@ export const api = {
     invoke<string>("explorer_script", { id, database, objectId, kind }),
   fileRead: (path: string) => invoke<string>("file_read", { path }),
   fileWrite: (path: string, text: string) => invoke<void>("file_write", { path, text }),
+  /** Null where the system's own choice of folder is right. */
+  saveFolder: () => invoke<string | null>("save_folder"),
   tabsLoad: () => invoke<{ snapshot: string | null; recovered: boolean }>("tabs_load"),
   settingsLoad: () => invoke<string | null>("settings_load"),
   settingsSave: (settings: string) => invoke<void>("settings_save", { settings }),

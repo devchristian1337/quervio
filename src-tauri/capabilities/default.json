@@ -13,8 +13,6 @@
     "core:window:allow-set-focus",
     "dialog:allow-open",
     "dialog:allow-save",
-    "dialog:allow-message",
-    "clipboard-manager:allow-read-text",
-    "clipboard-manager:allow-write-text"
+    "dialog:allow-message"
   ]
 }

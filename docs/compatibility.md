@@ -98,6 +98,39 @@ the end. The `Checks` workflow was validated with actionlint 1.7.12; its executi
 on the GitHub Windows/Linux runners is still to be verified after the changes are
 published.
 
+## Linux packages on Wayland
+
+Verified on 31 December 2026, x64 only, in a GNOME Shell 46.0 session (mutter
+46.2) on Ubuntu 24.04.5. The session was a real Wayland compositor with a virtual
+display, software rendering and virtual mouse and keyboard. It had an empty
+profile, a temporary keyring and a disposable SQL Server 2022 container
+(16.0.4335.5, SQL authentication).
+
+Two builds were tested: the published 0.1.49 packages, and local packages of the
+same version with the fixes below. The published packages do not have the fixes.
+The local ones were built on Ubuntu 24.04, not on the workflow's Ubuntu 22.04; the
+Flatpak used the GNOME 50 runtime.
+
+| Check | Published 0.1.49 | Local build with the fixes |
+| --- | --- | --- |
+| Startup as a native Wayland window, maximized | Passed: AppImage and Flatpak | Passed: AppImage and Flatpak |
+| Rendering, query and results grid | Passed: AppImage and Flatpak | Passed: AppImage and Flatpak |
+| Scaling | AppImage: 125%, 200% drawn correctly | 150%, 200% on 2560×1600, and clicks reach the right cell: AppImage and Flatpak |
+| Editor Ctrl+C and Ctrl+V, with Unicode text | AppImage: passed | Passed: AppImage and Flatpak |
+| Copy from the results grid, editor menu Copy and Paste | **Failed** in the Flatpak, with and without XWayland, and in the AppImage without XWayland; passed in the AppImage with XWayland | Passed: AppImage and Flatpak |
+| Save dialog | **Failed** in the AppImage: it started in the package's own read-only folder | Passed: AppImage; Flatpak inside and outside the home folder |
+| Open dialog | AppImage: passed | Flatpak: passed |
+| Reordering Maintenance tasks by dragging | **Failed** in the AppImage; not tried in the Flatpak | Passed: AppImage and Flatpak |
+| Password in GNOME Keyring, read back after an app and session restart | AppImage: passed, and no plain text in the profile | Passed: AppImage and Flatpak |
+
+Reordering those tasks is the app's only drag and drop feature.
+
+The automatic native test also passed for the local AppImage and Flatpak, on Xvfb
+and on Wayland without XWayland ([how to run it](linux.md#verification)).
+
+Not tested: a physical screen, GPU rendering, several monitors, KDE Plasma, Sway
+and other desktops, KWallet, input methods, ARM64, DEB and RPM.
+
 ## Procedure for Windows Authentication, Entra and additional environments
 
 Use an empty application profile and a dedicated SQL environment, with test data.

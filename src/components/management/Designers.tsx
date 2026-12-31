@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, type CSSProperties } from "react";
-import { save, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { save } from "@/lib/save-dialog";
 import { api, errorMessage } from "@/lib/api";
 import {
   management,

@@ -29,9 +29,9 @@ runtime; you do not need the GNOME desktop. Node, Rust and a .NET SDK are not ne
 The bundle is distributed on GitHub Releases, not in the Flathub catalog.
 
 Alternatively, open the DEB/RPM with the distribution's package manager.
-The AppImage is a portable file that you make executable; it requires X11/XWayland
-and compatible base libraries. To update on Linux, install the package from the
-new release: saved connections stay in the user data folder.
+The AppImage is a portable file that you make executable; it runs on X11 or
+Wayland and requires compatible base libraries. To update on Linux, install the
+package from the new release: saved connections stay in the user data folder.
 
 ## Formats
 
@@ -222,6 +222,18 @@ The test grants access to its own temporary folder to the test process only; the
 permissions of the distributed package are not changed.
 The Flatpak report is in `target/linux-smoke/flatpak`.
 
+Both formats also run on Wayland, in a headless GNOME compositor without
+XWayland (Ubuntu package `mutter`):
+
+```bash
+QUERVIO_NATIVE_DISPLAY=wayland bash scripts/test-linux-native.sh
+```
+
+The report goes to `target/linux-smoke/appimage-wayland` or `flatpak-wayland`. The
+release workflow does not run this mode yet. It covers the clipboard, not the
+mouse: file dialogs, drag and drop and scaling were checked by hand, as recorded in
+[compatibility](compatibility.md#linux-packages-on-wayland).
+
 ## Verification performed — 4 November 2026
 
 Initial local tests of the port, version 0.1.32, on Ubuntu 24.04 x86_64 in WSL2.
@@ -247,8 +259,9 @@ on Windows: on Linux the normal TCP connection is attempted.
 No production database or saved connection of the user was used.
 
 The initial local tests do not cover ARM64 or Ubuntu 22.04; the evidence for those
-is in the release workflow. Still to be verified: other distributions, real
-Wayland sessions and GPU/DPI, Entra, Kerberos and specific ODBC drivers. The SQL
+is in the release workflow. Wayland was tested later, on
+[31 December 2026](compatibility.md#linux-packages-on-wayland). Still to be
+verified: other distributions, GPUs, Entra, Kerberos and specific ODBC drivers. The SQL
 tests cover SQL Server 2022 with SQL login and the lab certificate; they do not
 certify every SQL Server version or configuration. The local packages are built on
 Ubuntu 24.04; on hosts with older libraries use Flatpak.

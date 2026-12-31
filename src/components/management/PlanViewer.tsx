@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { save } from "@/lib/save-dialog";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/api";
 import { Dropdown, Notice } from "./shared";

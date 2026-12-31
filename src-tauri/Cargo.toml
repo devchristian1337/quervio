@@ -28,7 +28,6 @@ serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 tauri-plugin-dialog = "2"
-tauri-plugin-clipboard-manager = "2"
 velopack = "=1.2.161"
 
 [target.'cfg(windows)'.dependencies]
@@ -36,6 +35,13 @@ windows-sys.workspace = true
 # Match Tauri's WebView2 bindings; no additional runtime is distributed.
 webview2-com = "=0.39.1"
 windows-core = "0.62"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri-plugin-clipboard-manager = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Tauri's own GTK, for the clipboard (see clipboard.rs).
+gtk = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

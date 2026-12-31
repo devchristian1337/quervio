@@ -52,8 +52,41 @@ pub fn component_name(kind: &str, path: &std::path::Path) -> bool {
     }
 }
 
+/// The folder a Save dialog starts in, when the system's own choice is wrong.
+///
+/// The AppImage launcher makes the package's own `usr` folder the current one,
+/// and WebKit needs it there to find its processes. GTK opens Save dialogs in
+/// the current folder: that is a read-only mount, or a copy left in `/tmp`.
+#[tauri::command]
+pub fn save_folder(app: tauri::AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    let package = std::env::var_os("APPDIR")?;
+    let current = std::env::current_dir().ok()?;
+    if !inside(&current, package.as_ref()) {
+        return None;
+    }
+    app.path().home_dir().ok()
+}
+
+fn inside(folder: &std::path::Path, package: &std::path::Path) -> bool {
+    match (folder.canonicalize(), package.canonicalize()) {
+        (Ok(folder), Ok(package)) => folder.starts_with(package),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn save_dialogs_leave_only_the_package_folder() {
+        let package = std::env::temp_dir().join(format!("quervio-appdir-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(package.join("usr")).unwrap();
+        assert!(super::inside(&package.join("usr"), &package));
+        assert!(!super::inside(&std::env::temp_dir(), &package));
+        assert!(!super::inside(&package, &package.join("missing")));
+        std::fs::remove_dir_all(package).unwrap();
+    }
+
     #[tokio::test]
     async fn local_shell_executes_and_reports_failure() {
         let result = super::local_shell("echo quervio-shell").output().await.unwrap();

@@ -1,5 +1,6 @@
 #[cfg(windows)]
 mod browser_shortcuts;
+mod clipboard;
 mod explorer;
 mod formatting;
 mod language;
@@ -18,9 +19,10 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
+    builder
         .setup(|app| {
             #[cfg(windows)]
             browser_shortcuts::disable(app)?;
@@ -80,6 +82,9 @@ pub fn run() {
             explorer::explorer_script,
             explorer::file_read,
             explorer::file_write,
+            platform::save_folder,
+            clipboard::clipboard_read,
+            clipboard::clipboard_write,
             explorer::tabs_load,
             explorer::tabs_save,
             query::query_open,

@@ -493,6 +493,24 @@ test("useRead clears loading when resource becomes null and ToolFrame clears dat
   await expect(page.getByRole("option", { name: "Sales", exact: true })).toHaveCount(0);
 });
 
+test("Maintenance tasks reorder by dragging and carry data, which WebKitGTK needs to drop", async ({ page }) => {
+  await gotoMock(page);
+  await openTool(page, "Maintenance");
+  await page.getByLabel("Table", { exact: true }).fill("First");
+  await page.getByRole("button", { name: "Add task", exact: true }).click();
+  await page.getByLabel("Table", { exact: true }).fill("Second");
+  // Chromium drops a drag without data too: look at what it carries.
+  await page.evaluate(() => {
+    window.addEventListener("dragstart", (event) => {
+      document.body.dataset.dragTypes = event.dataTransfer?.types.join(",");
+    });
+  });
+  const tasks = page.getByRole("button", { name: /statistics · dbo\./ });
+  await tasks.nth(0).dragTo(tasks.nth(1));
+  await expect(tasks).toHaveText([/dbo\.Second/, /dbo\.First/]);
+  await expect(page.locator("body")).toHaveAttribute("data-drag-types", /./);
+});
+
 test("Maintenance rejects imported flow missing time without corrupting form state", async ({ page }) => {
   await gotoMock(page);
   await page.evaluate(() => {

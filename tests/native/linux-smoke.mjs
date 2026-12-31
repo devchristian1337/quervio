@@ -152,6 +152,13 @@ try {
     await invoke("explorer_disconnect", { id: saved.id });
     await invoke("delete_connection", { id: saved.id });
   }
+  // The clipboard plugin fails here on Wayland without XWayland, as in the Flatpak.
+  // GTK reads line ends back as LF.
+  const copied = "SELECT N'città 漢字 €';\nGO\n";
+  await invoke("clipboard_write", { text: copied });
+  assert.equal(await invoke("clipboard_read"), copied);
+  // The AppImage runs from its own read-only folder: Save must not start there.
+  assert.equal(await invoke("save_folder"), flatpak ? null : process.env.HOME);
   const scriptPath = path.join(dataDir, "smoke.sql");
   const sql = "SELECT N'Linux 漢字';\n";
   await invoke("file_write", { path: scriptPath, text: sql });
@@ -161,11 +168,12 @@ try {
   const screenshot = await request("GET", `/session/${session}/screenshot`);
   await writeFile(path.join(output, "linux-native.png"), Buffer.from(screenshot, "base64"));
   await writeFile(path.join(output, "verification.json"), JSON.stringify({
-    application, format: flatpak ? "flatpak" : "appimage", platform: rendered.platform, background: rendered.background,
+    application, format: flatpak ? "flatpak" : "appimage", display: process.env.GDK_BACKEND, platform: rendered.platform, background: rendered.background,
     size: [rendered.width, rendered.height], dependencies, sqlServer, checks: [
       "packaged WebKitGTK rendering", "opaque Linux theme", "native Tauri IPC",
       "isolated profile", "bundled Microsoft components", "native keyring save/delete",
-      "Unicode SQL file round trip", "Microsoft bridge launched through native IPC",
+      "Unicode SQL file round trip", "Unicode clipboard round trip", "Save dialogs start outside the package",
+      "Microsoft bridge launched through native IPC",
       ...(!flatpak ? ["component permissions usable when the mounted package is owned by root"] : []),
       "Windows certificate operations rejected without connecting",
       ...(sqlServer ? ["packaged SQL Server login and Object Explorer catalogue"] : []),

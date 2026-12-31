@@ -1,6 +1,4 @@
 import { useRef, useState, type ReactNode } from "react";
-import { isTauri } from "@tauri-apps/api/core";
-import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -11,6 +9,7 @@ import {
 } from "@/components/ui/context-menu";
 import { toast } from "@/components/ui/basic-toast";
 import { errorMessage } from "@/lib/api";
+import { readText, writeText } from "@/lib/clipboard";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -54,16 +53,14 @@ export function TextFieldMenu({ children }: { children: ReactNode }) {
     const textToCopy = selectedText.current;
     try {
       if (kind === "paste") {
-        const text = isTauri() ? await readText() : await navigator.clipboard.readText();
-        if (text !== null && input.isConnected && input.value === value && !input.readOnly && !input.disabled) {
+        const text = await readText();
+        if (input.isConnected && input.value === value && !input.readOnly && !input.disabled) {
           command("insertText", text);
         }
       } else {
         // A password may be replaced or selected, but never copied out.
         if (input.type === "password" || !textToCopy) return;
-        const text = textToCopy;
-        if (isTauri()) await writeText(text);
-        else await navigator.clipboard.writeText(text);
+        await writeText(textToCopy);
         if (kind === "cut" && input.isConnected && input.value === value && !input.readOnly && !input.disabled) command("delete");
       }
     } catch (error) {

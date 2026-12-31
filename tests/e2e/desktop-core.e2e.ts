@@ -118,10 +118,10 @@ describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Wind
     assert.equal(readBack.replaceAll("\r\n", "\n"), sql);
   });
 
-  it("reads and writes real OS clipboard through Tauri clipboard-manager plugin", async () => {
+  it("reads and writes real OS clipboard through Rust", async () => {
     const marker = `quervio-desktop-e2e-clipboard-${Date.now()}`;
-    await invokeTauri("plugin:clipboard-manager|write_text", { text: marker });
-    const actual = await invokeTauri<string>("plugin:clipboard-manager|read_text");
+    await invokeTauri("clipboard_write", { text: marker });
+    const actual = await invokeTauri<string>("clipboard_read");
     assert.equal(actual, marker, "OS clipboard round-trip must match written text");
   });
 

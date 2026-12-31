@@ -24,7 +24,7 @@ import { X } from "lucide-react";
 import { Checkbox } from "@/components/ui/radix-checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { save } from "@tauri-apps/plugin-dialog";
+import { save } from "@/lib/save-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "@/components/ui/basic-toast";
 import {

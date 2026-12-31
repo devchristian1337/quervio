@@ -1269,7 +1269,6 @@ pub async fn result_copy(
     columns: Vec<(usize, usize)>,
     format: CopyFormat,
 ) -> CommandResult<CopySummary> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
     let (text, summary) = state.read_set(&tab_id, set, move |set| {
         let rows: Vec<_> = rows.into_iter().map(|(start, end)| start..end).collect();
         let columns: Vec<_> = columns.into_iter().map(|(start, end)| start..end).collect();
@@ -1286,7 +1285,7 @@ pub async fn result_copy(
         (text, summary)
     })
     .await?;
-    app.clipboard().write_text(text).map_err(message)?;
+    crate::clipboard::write_text(&app, text).await?;
     Ok(summary)
 }
 
