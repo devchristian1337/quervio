@@ -180,7 +180,7 @@ release già pubblicata. Non pubblicare future release con i soli asset Windows.
 
 I test normali restano `cargo test --locked --workspace`, `pnpm test` e
 `pnpm build`. Le integrazioni SQL usano esclusivamente le impostazioni
-`QUERVIO_TEST_*` del README.
+`QUERVIO_TEST_*` descritte in [CONTRIBUTING.md](../CONTRIBUTING.md#test).
 
 Il test reale del portachiavi si avvia così, con GNOME Keyring e dbus-run-session
 installati:

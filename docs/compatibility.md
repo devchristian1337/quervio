@@ -66,12 +66,16 @@ identifica i byte effettivamente provati. Non includere password, token o file
 
 La configurazione di una riga automatica non equivale al suo superamento. Per le
 nuove righe registrare il collegamento alla prima esecuzione CI riuscita oppure
-conservare il relativo `run.json`. Le evidenze storiche del README restano valide
-solo per gli ambienti e le funzionalità lì specificati.
+conservare il relativo `run.json`. Le [evidenze storiche del
+30/10/2026](validation/management-tools-2026-10-30.md) restano valide solo per gli
+ambienti e le funzionalità lì specificati.
+
+Il README riporta le versioni provate e gli ambienti da verificare di questa
+tabella: aggiornarlo insieme alla matrice.
 
 | Server e autenticazione | Procedura | Evidenza disponibile |
 | --- | --- | --- |
-| SQL Server 2022, autenticazione SQL | Suite SQL e prove operative indicate nel README | Prove storiche documentate il 30/10/2026; nessuna nuova esecuzione implicita |
+| SQL Server 2022, autenticazione SQL | Suite SQL e prove operative indicate nel [riscontro](validation/management-tools-2026-10-30.md) | Prove storiche documentate il 30/10/2026; nessuna nuova esecuzione implicita |
 | SQL Server 2019, autenticazione SQL | Esecutore isolato e job CI dedicato | 06/11/2026: 28 test passati, versione 15.0.4500.2, client Windows x64; [rapporto](validation/sql-server-2019-2026-11-06.json) |
 | SQL Server 2022, autenticazione SQL, nuova matrice | Esecutore isolato e job CI dedicato | 06/11/2026: 28 test passati, versione 16.0.4305.5, client Windows x64; [rapporto](validation/sql-server-2022-2026-11-06.json) |
 | SQL Server 2025, autenticazione SQL | Esecutore isolato e job CI dedicato | 06/11/2026: 28 test passati, versione 17.0.5035.5, client Windows x64; [rapporto](validation/sql-server-2025-2026-11-06.json) |

@@ -13,7 +13,8 @@ Queste istruzioni valgono per il repository Quervio e sono condivise da Codex e 
 
 ## Contesto da consultare
 
-- Per orientarti e scegliere i comandi: leggi `README.md`. Per i termini del dominio: usa `GLOSSARY.md`.
+- Per orientarti e scegliere i comandi: leggi `CONTRIBUTING.md` (struttura, sviluppo, test, build). Per il comportamento dell'app: `docs/features.md`. Per i termini del dominio: usa `GLOSSARY.md`.
+- `README.md` è la pagina per chi non conosce l'app: tienilo breve e senza dettagli di sviluppo. Le versioni SQL Server provate vengono da `docs/compatibility.md`: quando cambiano, aggiorna entrambi.
 - Prima di cambiare gestione dei risultati, driver SQL, credenziali, installer o formatter: leggi l'ADR pertinente in `docs/adr/`. Per il formatter attuale fa riferimento l'ADR 0006, che sostituisce la scelta dell'ADR 0004.
 - Prima di cambiare il ciclo di vita di schede, Sessioni, Esecuzioni, transazioni, connessioni o anteprime: leggi `docs/state-machines.md` e aggiornalo nello stesso commit.
 - Per questo progetto, conserva le informazioni durevoli esclusivamente nella documentazione del repository.
@@ -23,13 +24,13 @@ Queste istruzioni valgono per il repository Quervio e sono condivise da Codex e 
 - `crates/quervio-core/`: dominio, accesso SQL Server e gestione dei risultati, senza dipendenze da Tauri o dalla UI.
 - `src-tauri/`: integrazione desktop, comandi/eventi Tauri, processi e finestra. Mantieni qui un adattatore sottile verso il core.
 - `src/`: interfaccia React/TypeScript, stato Zustand, editor Monaco e griglia Glide. Mantieni componenti, tema e librerie già adottati.
-- `tools/Quervio.MicrosoftBridge/`: helper .NET per le operazioni Microsoft avanzate. Per build, dipendenze e protocolli consulta la sezione dedicata del README.
-- Mantieni la Sessione dedicata di ogni Scheda query: transazioni, tabelle temporanee e annullamento devono conservarne la semantica. Per modifiche a SQLCMD o agli strumenti amministrativi, conserva i consensi separati e il flusso anteprima/conferma descritti nel README.
+- `tools/Quervio.MicrosoftBridge/`: helper .NET per le operazioni Microsoft avanzate. Per la build consulta la sezione "Microsoft bridge" di `CONTRIBUTING.md`; per dipendenze e protocolli la sezione "Microsoft components" di `docs/features.md`.
+- Mantieni la Sessione dedicata di ogni Scheda query: transazioni, tabelle temporanee e annullamento devono conservarne la semantica. Per modifiche a SQLCMD o agli strumenti amministrativi, conserva i consensi separati e il flusso anteprima/conferma descritti in `docs/features.md`, sezione "Management workbench".
 - Per SQL Server e il bridge, mantieni password e token Entra fuori da log, righe di comando e file tracciati. Usa il canale standard input previsto dal progetto.
 
 ## Ambiente e comandi
 
-L'ambiente di riferimento è Windows 11 con PowerShell. I prerequisiti aggiornati sono nel README.
+L'ambiente di riferimento è Windows 11 con PowerShell. I prerequisiti aggiornati sono in `CONTRIBUTING.md`.
 
 Gli script npm/pnpm funzionano con la shell predefinita. Quando PowerShell 7 (`pwsh`) è installato, allinea la sessione alla CI Windows impostando:
 
@@ -56,9 +57,9 @@ pnpm tauri dev
 - Scegli le verifiche in base alla modifica e riporta gli esiti effettivi. Per soli documenti controlla contenuto, percorsi e `git diff --check`; una build desktop completa non è necessaria.
 - Frontend: `pnpm test` per i test unitari; `pnpm build` per TypeScript e build di produzione. Per interazioni e layout usa i test Playwright pertinenti tramite `pnpm test:ui`.
 - Backend Rust: usa i test pertinenti e, quando serve la verifica complessiva, `cargo test --workspace`.
-- Le integrazioni SQL sono opt-in: segui il README e usa esclusivamente le impostazioni `QUERVIO_TEST_*` e ambienti dedicati. Usa profili vuoti per le prove automatiche, evitando le Connessioni salvate dell'utente. Nelle prove di avvio isolate considera anche la migrazione automatica da Querydeck in `src-tauri/src/lib.rs`.
+- Le integrazioni SQL sono opt-in: segui la sezione "Test" di `CONTRIBUTING.md` e usa esclusivamente le impostazioni `QUERVIO_TEST_*` e ambienti dedicati. Usa profili vuoti per le prove automatiche, evitando le Connessioni salvate dell'utente. Nelle prove di avvio isolate considera anche la migrazione automatica da Querydeck in `src-tauri/src/lib.rs`.
 - I test browser con `?mock` verificano la UI; non provano le operazioni reali su SQL Server o il comportamento della finestra nativa. Per modifiche desktop verifica direttamente finestra, monitor e DPI pertinenti.
-- Per modifiche al bridge consulta i comandi di self-test nel README. Non equiparare compilazione o mock a compatibilità con versioni SQL Server e autenticazioni non provate.
+- Per modifiche al bridge consulta i comandi di self-test in `CONTRIBUTING.md`. Non equiparare compilazione o mock a compatibilità con versioni SQL Server e autenticazioni non provate.
 
 ## Finestra e icone
 
@@ -84,4 +85,4 @@ Quando l'utente richiede una release:
 
 ## Manutenzione delle istruzioni
 
-Aggiorna qui le regole condivise. `CLAUDE.md` importa questo file: mantieni una sola fonte delle istruzioni comuni e usa README e ADR per i dettagli già documentati.
+Aggiorna qui le regole condivise. `CLAUDE.md` importa questo file: mantieni una sola fonte delle istruzioni comuni e usa `CONTRIBUTING.md`, `docs/` e ADR per i dettagli già documentati.
