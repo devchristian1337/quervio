@@ -107,7 +107,8 @@ profile, a temporary keyring and a disposable SQL Server 2022 container
 (16.0.4335.5, SQL authentication).
 
 Two builds were tested: the published 0.1.49 packages, and local packages of the
-same version with the fixes below. The published packages do not have the fixes.
+same version with the fixes below. The published packages do not have the fixes;
+release 0.1.50 is the first with them.
 The local ones were built on Ubuntu 24.04, not on the workflow's Ubuntu 22.04; the
 Flatpak used the GNOME 50 runtime.
 
