@@ -22,6 +22,8 @@ if [[ "${QUERVIO_LINUX_E2E_SESSION:-}" != 1 ]]; then
   export GNOME_KEYRING_CONTROL="$keyring_root/keyring-control"
   export XDG_RUNTIME_DIR="$keyring_root/runtime"
   export XDG_DESKTOP_PORTAL_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../tests/native/portals" && pwd)"
+  # The session has no accessibility bus: GTK would warn as it looks for one.
+  export NO_AT_BRIDGE=1
   mkdir -p "$GNOME_KEYRING_CONTROL" "$XDG_RUNTIME_DIR"
   # The display first: what the session bus starts, such as the portal, needs it.
   xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- \
