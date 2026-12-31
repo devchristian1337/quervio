@@ -1,40 +1,41 @@
-# Verifiche di compatibilità
+# Compatibility verification
 
-Una build riuscita e i test browser con `?mock` non certificano le operazioni su
-SQL Server. Registrare sempre versione effettiva del server, sistema del client,
-autenticazione e funzionalità provate.
+A successful build and the browser tests with `?mock` do not certify operations on
+SQL Server. Always record the actual server version, client system, authentication
+and features tested.
 
-## Controlli automatici
+## Automatic checks
 
-Il workflow [Checks](../.github/workflows/ci.yml) parte su push a `main`, pull
-request e avvio manuale (l'unico modo per un branch senza pull request). Esegue:
+The [Checks](../.github/workflows/ci.yml) workflow starts on pushes to `main`, pull
+requests and manual runs (the only way for a branch without a pull request). It runs:
 
-- Windows x64 e Linux x64: test frontend, build frontend, test Rust, build
-  dell'eseguibile desktop, test browser con mock e self-test del bridge Microsoft.
-- SQL Server Developer 2019, 2022 e 2025 in container Linux x64 distinti:
-  autenticazione SQL, versione effettiva, test driver, catalogo, esecuzione e
-  gestione del core Rust.
+- Windows x64 and Linux x64: frontend tests, frontend build, Rust tests, build of
+  the desktop executable, browser tests with mocks and the Microsoft bridge self-test.
+- SQL Server Developer 2019, 2022 and 2025 in separate Linux x64 containers:
+  SQL authentication, actual version, and the driver, catalog, execution and
+  management tests of the Rust core.
 
-Il confezionamento e le prove native Linux x64/ARM64 rimangono nel workflow
-manuale [Linux packages](../.github/workflows/linux.yml). `Checks` non pubblica
-pacchetti né release. I test browser usano il Chrome o l'Edge già installato, in
-CI come in locale, oppure quello indicato da `QUERVIO_BROWSER`. In locale girano
-tre file alla volta; in CI uno, in due job a parte per sistema, perché sui runner di GitHub
-tre erano veloci quanto uno e meno stabili. Entrambi i workflow conservano nella cache di GitHub le sole
-dipendenze Rust compilate: il codice di Quervio viene sempre ricompilato.
+Packaging and the native Linux x64/ARM64 tests remain in the manual
+[Linux packages](../.github/workflows/linux.yml) workflow. `Checks` publishes
+neither packages nor releases. The browser tests use the Chrome or Edge already
+installed, in CI as well as locally, or the browser given by `QUERVIO_BROWSER`.
+Locally three files run at a time; in CI one, in two separate jobs per system,
+because on GitHub's runners three were as fast as one and less stable. Both
+workflows keep only the compiled Rust dependencies in the GitHub cache: Quervio's
+own code is always recompiled.
 
-## Ripetere le prove SQL in locale
+## Repeating the SQL tests locally
 
-Servono Node 24+, Rust e Docker con il motore Linux avviato e `docker` nel PATH.
-Ogni comando crea un container con nome univoco, porta casuale su `127.0.0.1` e
-password temporanea, esegue le suite e rimuove solo il container creato. Non legge
-le Connessioni salvate e sovrascrive nel processo i tre parametri `QUERVIO_TEST_*`
-che altrimenti potrebbero arrivare dal file `.env`. Non usa il container esistente
-di `docker-compose.yml`.
-Il test Windows sul rilevamento di un'istanza locale assente viene escluso:
-contatta intenzionalmente `localhost` e non il server dedicato configurato.
+You need Node 24+, Rust and Docker with the Linux engine running and `docker` in
+the PATH. Each command creates a container with a unique name, a random port on
+`127.0.0.1` and a temporary password, runs the suites and removes only the container
+it created. It does not read the saved connections, and it overrides in the process
+the three `QUERVIO_TEST_*` parameters that could otherwise come from the `.env`
+file. It does not use the existing container of `docker-compose.yml`.
+The Windows test on detecting a missing local instance is excluded: it
+intentionally contacts `localhost` and not the configured dedicated server.
 
-Eseguire una versione alla volta:
+Run one version at a time:
 
 ```powershell
 node scripts/test-sql-compatibility.mjs --version 2019
@@ -48,65 +49,64 @@ node scripts/test-sql-compatibility.mjs --version 2022
 node scripts/test-sql-compatibility.mjs --version 2025
 ```
 
-I rapporti vengono scritti in `target/sql-compatibility/<versione>-<timestamp>/`:
+The reports are written to `target/sql-compatibility/<version>-<timestamp>/`:
 
-- `server.json`: versione, livello di aggiornamento, edizione, tipo di motore,
-  autenticazione osservata e piattaforma del client.
-- `run.json`: esito complessivo, orari, immagine richiesta, ID effettivo
-  dell'immagine e risultato del controllo server, se eseguito.
+- `server.json`: version, update level, edition, engine type, observed
+  authentication and client platform.
+- `run.json`: overall result, times, requested image, actual image ID and the
+  result of the server check, if it ran.
 
-Un `server.json` riuscito non basta: l'intera esecuzione deve terminare con codice
-zero e `run.json` deve riportare `passed`. In CI i rapporti sono gli artefatti
-`sql-compatibility-2019`, `sql-compatibility-2022` e `sql-compatibility-2025`.
-I tag `*-latest` verificano gli aggiornamenti correnti; l'ID immagine nel rapporto
-identifica i byte effettivamente provati. Non includere password, token o file
-`.env` nei rapporti.
+A successful `server.json` is not enough: the whole run must end with exit code
+zero and `run.json` must report `passed`. In CI the reports are the artifacts
+`sql-compatibility-2019`, `sql-compatibility-2022` and `sql-compatibility-2025`.
+The `*-latest` tags verify the current updates; the image ID in the report
+identifies the bytes actually tested. Do not include passwords, tokens or `.env`
+files in the reports.
 
-## Matrice delle evidenze
+## Evidence matrix
 
-La configurazione di una riga automatica non equivale al suo superamento. Per le
-nuove righe registrare il collegamento alla prima esecuzione CI riuscita oppure
-conservare il relativo `run.json`. Le [evidenze storiche del
-30/10/2026](validation/management-tools-2026-10-30.md) restano valide solo per gli
-ambienti e le funzionalità lì specificati.
+Configuring an automatic row is not the same as passing it. For new rows, record
+the link to the first successful CI run or keep the corresponding `run.json`. The
+[historical evidence of 2026-10-30](validation/management-tools-2026-10-30.md)
+remains valid only for the environments and features specified there.
 
-Il README riporta le versioni provate e gli ambienti da verificare di questa
-tabella: aggiornarlo insieme alla matrice.
+The README lists the tested versions and the environments still to be verified
+from this table: update it together with the matrix.
 
-| Server e autenticazione | Procedura | Evidenza disponibile |
+| Server and authentication | Procedure | Available evidence |
 | --- | --- | --- |
-| SQL Server 2022, autenticazione SQL | Suite SQL e prove operative indicate nel [riscontro](validation/management-tools-2026-10-30.md) | Prove storiche documentate il 30/10/2026; nessuna nuova esecuzione implicita |
-| SQL Server 2019, autenticazione SQL | Esecutore isolato e job CI dedicato | 06/11/2026: 28 test passati, versione 15.0.4500.2, client Windows x64; [rapporto](validation/sql-server-2019-2026-11-06.json) |
-| SQL Server 2022, autenticazione SQL, nuova matrice | Esecutore isolato e job CI dedicato | 06/11/2026: 28 test passati, versione 16.0.4305.5, client Windows x64; [rapporto](validation/sql-server-2022-2026-11-06.json) |
-| SQL Server 2025, autenticazione SQL | Esecutore isolato e job CI dedicato | 06/11/2026: 28 test passati, versione 17.0.5035.5, client Windows x64; [rapporto](validation/sql-server-2025-2026-11-06.json) |
-| SQL Server 2012/2014/2016/2017 | Ambiente dedicato e procedura manuale sotto | Da verificare |
-| SQL Server su Windows, autenticazione Windows | Client Windows e istanza dedicata nel dominio di test | Da verificare |
-| Azure SQL Database, SQL/Entra | Database Azure dedicato e identità di test | Da verificare |
-| Azure SQL Managed Instance, SQL/Entra | Istanza Azure dedicata e identità di test | Da verificare |
+| SQL Server 2022, SQL authentication | SQL suite and operational tests listed in the [record](validation/management-tools-2026-10-30.md) | Historical tests documented on 2026-10-30; no new run implied |
+| SQL Server 2019, SQL authentication | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 15.0.4500.2, Windows x64 client; [report](validation/sql-server-2019-2026-11-06.json) |
+| SQL Server 2022, SQL authentication, new matrix | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 16.0.4305.5, Windows x64 client; [report](validation/sql-server-2022-2026-11-06.json) |
+| SQL Server 2025, SQL authentication | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 17.0.5035.5, Windows x64 client; [report](validation/sql-server-2025-2026-11-06.json) |
+| SQL Server 2012/2014/2016/2017 | Dedicated environment and the manual procedure below | To be verified |
+| SQL Server on Windows, Windows authentication | Windows client and dedicated instance in the test domain | To be verified |
+| Azure SQL Database, SQL/Entra | Dedicated Azure database and test identity | To be verified |
+| Azure SQL Managed Instance, SQL/Entra | Dedicated Azure instance and test identity | To be verified |
 
-La matrice automatica copre il core Rust da client Linux. Non certifica il login
-interattivo Entra, il bridge contro quei server, l'interfaccia desktop nativa,
-operazioni con certificati Windows o le funzioni amministrative non esercitate
-dalle suite. Non eseguire le suite che creano/eliminano database su Azure SQL
-Database o su ambienti condivisi.
+The automatic matrix covers the Rust core from a Linux client. It does not certify
+interactive Entra login, the bridge against those servers, the native desktop
+interface, operations with Windows certificates or the administrative functions
+the suites do not exercise. Do not run the suites that create/delete databases on
+Azure SQL Database or on shared environments.
 
-Le tre prove del 06/11/2026 sono state eseguite localmente con Quervio 0.1.34 da
-Windows x64 verso container Linux x64, usando la stessa procedura configurata in
-CI. Per ogni versione sono passati 6 test catalogo, 1 controllo versione e
-autenticazione, 7 test driver, 11 di esecuzione e 3 di gestione. I container sono
-stati rimossi al termine. Il workflow `Checks` è stato validato con actionlint
-1.7.12; la sua esecuzione sui runner GitHub Windows/Linux resta da verificare
-dopo la pubblicazione delle modifiche.
+The three tests of 2026-11-06 were run locally with Quervio 0.1.34 from Windows x64
+against Linux x64 containers, using the same procedure configured in CI. For each
+version, 6 catalog tests, 1 version and authentication check, 7 driver tests,
+11 execution tests and 3 management tests passed. The containers were removed at
+the end. The `Checks` workflow was validated with actionlint 1.7.12; its execution
+on the GitHub Windows/Linux runners is still to be verified after the changes are
+published.
 
-## Procedura per Windows Authentication, Entra e ambienti aggiuntivi
+## Procedure for Windows Authentication, Entra and additional environments
 
-Usare un profilo applicativo vuoto e un ambiente SQL dedicato, con dati di prova.
-Per Entra usare il flusso interattivo previsto dall'app e i permessi del database
-di test; non passare token nella riga di comando o negli script SQL.
+Use an empty application profile and a dedicated SQL environment, with test data.
+For Entra use the interactive flow provided by the app and the permissions of the
+test database; do not pass tokens on the command line or in SQL scripts.
 
-1. Creare una Connessione salvata di ambiente Test con l'autenticazione da
-   verificare. Registrare versione Quervio, sistema e architettura del client.
-2. Aprire una Scheda query ed eseguire questa lettura, conservando il risultato:
+1. Create a saved connection with the Test environment and the authentication to
+   verify. Record the Quervio version, and the client's system and architecture.
+2. Open a query tab and run this read, keeping the result:
 
    ```sql
    SELECT CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')) AS product_version,
@@ -116,17 +116,16 @@ di test; non passare token nella riga di comando o negli script SQL.
           DB_NAME() AS database_name, @@SPID AS session_id;
    ```
 
-3. Aprire una seconda Scheda query sulla stessa Connessione salvata. Ripetere la
-   lettura e verificare che `session_id` sia diverso.
-4. Nella prima scheda creare una tabella temporanea:
+3. Open a second query tab on the same saved connection. Repeat the read and
+   verify that `session_id` is different.
+4. In the first tab, create a temporary table:
 
    ```sql
    CREATE TABLE #QuervioCompatibility (id int NOT NULL);
    INSERT INTO #QuervioCompatibility VALUES (1);
    ```
 
-5. In un'esecuzione successiva della stessa scheda verificare la persistenza e
-   il rollback:
+5. In a later execution of the same tab, verify persistence and rollback:
 
    ```sql
    BEGIN TRANSACTION;
@@ -135,25 +134,25 @@ di test; non passare token nella riga di comando o negli script SQL.
    SELECT COUNT(*) AS expected_one FROM #QuervioCompatibility;
    ```
 
-6. Nella seconda scheda verificare l'isolamento della tabella temporanea:
+6. In the second tab, verify the isolation of the temporary table:
 
    ```sql
    SELECT OBJECT_ID('tempdb..#QuervioCompatibility') AS expected_null;
    ```
 
-7. Nella prima scheda eseguire e annullare dopo l'avvio:
+7. In the first tab, run this and cancel it after it starts:
 
    ```sql
    WAITFOR DELAY '00:00:20';
    ```
 
-8. Nella stessa scheda eseguire nuovamente `SELECT @@SPID;` e verificare che la
-   Sessione sia ancora utilizzabile e conservi lo stesso identificativo.
-9. Salvare il testo di prova, riavviare l'app e verificare ripristino delle
-   schede e nuova autenticazione. Le Sessioni SQL vengono ricreate: transazioni
-   e tabelle temporanee non vengono ripristinate.
+8. In the same tab, run `SELECT @@SPID;` again and verify that the Session is still
+   usable and keeps the same identifier.
+9. Save the test text, restart the app and verify that the tabs are restored and
+   that authentication happens again. The SQL Sessions are recreated: transactions
+   and temporary tables are not restored.
 
-Annotare esito e messaggio di ogni errore, distinguendo autorizzazioni mancanti,
-funzioni non disponibili sul server e regressioni del client. Segnare una riga
-come verificata solo per le operazioni effettivamente completate; backup,
-restore, Agent e cifratura richiedono ulteriori prove dedicate.
+Note the result and message of every error, distinguishing missing permissions,
+features not available on the server and client regressions. Mark a row as verified
+only for the operations actually completed; backup, restore, Agent and encryption
+require further dedicated tests.

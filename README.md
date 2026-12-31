@@ -18,7 +18,7 @@ Not sure which Linux package to take? Use the Flatpak. It runs on its own runtim
 flatpak install --user ./Quervio-linux-x64.flatpak
 ```
 
-Checksums for the Linux packages are on the [release page](https://github.com/devchristian1337/quervio/releases/latest). More in the [Linux guide](docs/linux.md#installazione) (Italian).
+Checksums for the Linux packages are on the [release page](https://github.com/devchristian1337/quervio/releases/latest). More in the [Linux guide](docs/linux.md#installation).
 
 ## Features
 
@@ -71,7 +71,7 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 
 **Windows installer.** It is not code-signed, so Windows can warn about an unknown publisher.
 
-**Tested SQL Server versions.** 2019 (15.0.4500.2), 2022 (16.0.4305.5) and 2025 (17.0.5035.5): Developer editions in Linux containers, with SQL authentication. These tests cover connecting, browsing, running queries and part of the management code, not every tool. Details in [compatibility](docs/compatibility.md) (Italian).
+**Tested SQL Server versions.** 2019 (15.0.4500.2), 2022 (16.0.4305.5) and 2025 (17.0.5035.5): Developer editions in Linux containers, with SQL authentication. These tests cover connecting, browsing, running queries and part of the management code, not every tool. Details in [compatibility](docs/compatibility.md).
 
 **Not tested:**
 
@@ -92,8 +92,8 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 ## Documentation
 
 - [How Quervio works](docs/features.md): tabs, recovery, management tools, Microsoft components
-- [Linux: packages, requirements, builds](docs/linux.md) (Italian)
-- [Compatibility and test evidence](docs/compatibility.md) (Italian)
+- [Linux: packages, requirements, builds](docs/linux.md)
+- [Compatibility and test evidence](docs/compatibility.md)
 - [Contributing](CONTRIBUTING.md): build, run, test, package
 - [Architecture decisions](docs/adr), [states and transitions](docs/state-machines.md), [glossary](GLOSSARY.md) (Italian)
 - [Release notes](https://github.com/devchristian1337/quervio/releases) and [privacy policy](PRIVACY.md)

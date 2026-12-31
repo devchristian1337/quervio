@@ -62,4 +62,4 @@ stessi; non usiamo Wine e non cambiamo le Sessioni dedicate delle Schede query.
 - [.NET: provider nativi per ETW/LTTng](https://github.com/dotnet/designs/blob/main/accepted/2020/single-file/design.md)
 
 Per build, distribuzione e verifiche effettivamente eseguite vedere
-[Supporto Linux](../linux.md).
+[Linux support](../linux.md).

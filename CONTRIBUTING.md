@@ -123,7 +123,7 @@ Quervio installs and updates itself with [Velopack](https://docs.velopack.io) ([
 
 Produces an unsigned `Quervio.App-win-Setup.exe` and the update packages under `target/velopack/releases`. Add `-Publish` to upload them as the GitHub Release `v<version>` (it uses `gh auth token`); installed copies find it from Settings › About, and check once at start-up. The version comes from `src-tauri/tauri.conf.json`.
 
-A public release carries the Windows and Linux files together: `-Publish -Draft` adds the Windows files to a draft release, which the Linux workflow completes before the draft is published. See [Linux support](docs/linux.md#pubblicazione-delle-release).
+A public release carries the Windows and Linux files together: `-Publish -Draft` adds the Windows files to a draft release, which the Linux workflow completes before the draft is published. See [Linux support](docs/linux.md#publishing-releases).
 
 `pnpm tauri build` still produces the old NSIS installer under `target/release/bundle/nsis`, which cannot update itself.
 
@@ -131,7 +131,7 @@ A public release carries the Windows and Linux files together: `-Publish -Draft`
 
 - [Compatibility verification](docs/compatibility.md): SQL Server versions and
   what each run covered.
-- [Linux support](docs/linux.md#verifiche-eseguite--4-novembre-2026): packages and native tests.
+- [Linux support](docs/linux.md#verification-performed--4-november-2026): packages and native tests.
 - [Test infrastructure and coverage](docs/qa/e2e-testing.md).
 - [Management tools, 2026-10-30](docs/validation/management-tools-2026-10-30.md):
   the SQL of the tools executed on SQL Server 2022.
