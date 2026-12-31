@@ -6,8 +6,8 @@ autenticazione e funzionalità provate.
 
 ## Controlli automatici
 
-Il workflow [Checks](../.github/workflows/ci.yml) parte su push ai branch, pull
-request e avvio manuale. Esegue:
+Il workflow [Checks](../.github/workflows/ci.yml) parte su push a `main`, pull
+request e avvio manuale (l'unico modo per un branch senza pull request). Esegue:
 
 - Windows x64 e Linux x64: test frontend, build frontend, test Rust, build
   dell'eseguibile desktop, test browser con mock e self-test del bridge Microsoft.
@@ -17,8 +17,11 @@ request e avvio manuale. Esegue:
 
 Il confezionamento e le prove native Linux x64/ARM64 rimangono nel workflow
 manuale [Linux packages](../.github/workflows/linux.yml). `Checks` non pubblica
-pacchetti né release. I test browser usano il Chromium installato da Playwright
-in CI; localmente restano disponibili Chrome/Edge e `QUERVIO_BROWSER`.
+pacchetti né release. I test browser usano il Chrome o l'Edge già installato, in
+CI come in locale, oppure quello indicato da `QUERVIO_BROWSER`. In locale girano
+tre file alla volta; in CI uno, in due job a parte per sistema, perché sui runner di GitHub
+tre erano veloci quanto uno e meno stabili. Entrambi i workflow conservano nella cache di GitHub le sole
+dipendenze Rust compilate: il codice di Quervio viene sempre ricompilato.
 
 ## Ripetere le prove SQL in locale
 

@@ -162,6 +162,9 @@ ciascuna architettura, con checksum separati. I nomi pubblici sono preparati da
 `scripts/stage-linux-release.sh`, così i link `releases/latest/download` del
 README restano validi nelle release successive.
 
+Il workflow esegue i test Rust solo su ARM64: su x64 li esegue già **Checks**.
+Prima di pubblicare la bozza, Checks deve quindi essere verde sul commit del tag.
+
 Per Windows `scripts/pack-velopack.ps1 -Publish -Draft` prepara Velopack,
 scarica la versione precedente per il delta e aggiunge i file alla stessa
 bozza senza esporre una release incompleta. Dopo aver verificato entrambe le
