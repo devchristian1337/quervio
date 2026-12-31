@@ -192,6 +192,8 @@ test("find in results navigates to matches outside the visible rows", async ({ p
   await page.getByRole("button", { name: "Execute", exact: true }).click();
   const grid = page.getByTestId("data-grid-canvas");
   await grid.click({ position: { x: 300, y: 50 }, force: true });
+  // The grid takes the focus on the next frame: a key before that is lost.
+  await expect(grid).toBeFocused();
   await page.keyboard.press("ControlOrMeta+f");
   const search = page.getByRole("textbox", { name: "Find in results", exact: true });
   const clear = page.getByRole("button", { name: "Clear search", exact: true });
@@ -245,6 +247,8 @@ test("frozen leading columns stay selectable after horizontal scrolling", async 
   await scroller.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
   await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   await grid.click({ position: { x: 90, y: 18 }, force: true });
+  // The grid takes the focus on the next frame: a key before that is lost.
+  await expect(grid).toBeFocused();
   await page.keyboard.press("ControlOrMeta+c");
   await expect.poll(() => page.evaluate(() => (window as unknown as IpcWindow).copiedRange))
     .toEqual({ rows: [[0, 1_000_000]], columns: [[0, 1]] });

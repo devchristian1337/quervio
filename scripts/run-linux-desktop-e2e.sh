@@ -9,10 +9,13 @@ if [[ "${QUERVIO_LINUX_E2E_SESSION:-}" != 1 ]]; then
   keyring_root="$(mktemp -d)"
   cleanup() {
     # The app starts the document portal over D-Bus. Its FUSE mount in the
-    # runtime directory outlives the session and cannot be removed by rm.
-    if mountpoint -q "$keyring_root/runtime/doc"; then
-      fusermount3 -u -z "$keyring_root/runtime/doc"
-    fi
+    # runtime directory outlives the session, cannot be removed by rm and goes
+    # when the portal does: until then, unmount and remove it again.
+    for _ in {1..20}; do
+      fusermount3 -uz "$keyring_root/runtime/doc" 2>/dev/null || true
+      if rm -rf -- "$keyring_root" 2>/dev/null; then return; fi
+      sleep 0.25
+    done
     rm -rf -- "$keyring_root"
   }
   trap cleanup EXIT

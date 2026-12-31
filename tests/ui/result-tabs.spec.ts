@@ -175,6 +175,8 @@ test("the last results are not read or copied once a new execution has replaced 
   }, queries);
   const reads = () => page.evaluate(() => (window as unknown as IpcWindow).rowReads);
   await grid.click({ position: { x: 100, y: 60 }, force: true });
+  // The grid takes the focus on the next frame: a key before that is lost.
+  await expect(grid).toBeFocused();
   await page.keyboard.press("Control+c");
   await grid.click(ID_ARROW);
   await grid.hover({ force: true });

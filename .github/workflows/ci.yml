@@ -72,15 +72,16 @@ jobs:
           bash scripts/build-microsoft.sh
           src-tauri/resources/linux/microsoft/Quervio.MicrosoftBridge --self-test
 
-  # Apart from the desktop job: they need no Rust, and the two run side by side.
+  # Apart from the desktop job, as they need no Rust, and in two halves.
   ui:
-    name: Browser tests (${{ matrix.os }})
+    name: Browser tests (${{ matrix.os }}, ${{ matrix.half }}/2)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-22.04]
+        half: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -92,11 +93,11 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Browser interaction tests (mock)
-        run: pnpm test:ui
+        run: pnpm test:ui --shard=${{ matrix.half }}/2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: ui-failures-${{ matrix.os }}
+          name: ui-failures-${{ matrix.os }}-${{ matrix.half }}
           path: target/ui-test-results/
           if-no-files-found: ignore
 

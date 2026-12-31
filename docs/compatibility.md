@@ -19,7 +19,7 @@ Il confezionamento e le prove native Linux x64/ARM64 rimangono nel workflow
 manuale [Linux packages](../.github/workflows/linux.yml). `Checks` non pubblica
 pacchetti né release. I test browser usano il Chrome o l'Edge già installato, in
 CI come in locale, oppure quello indicato da `QUERVIO_BROWSER`. In locale girano
-tre file alla volta; in CI uno, in un job a parte, perché sui runner di GitHub
+tre file alla volta; in CI uno, in due job a parte per sistema, perché sui runner di GitHub
 tre erano veloci quanto uno e meno stabili. Entrambi i workflow conservano nella cache di GitHub le sole
 dipendenze Rust compilate: il codice di Quervio viene sempre ricompilato.
 
