@@ -301,7 +301,6 @@ export function ObjectExplorer() {
   async function askGroupName(title: string, value: string, confirm: string) {
     return useNamePrompt.getState().ask({
       title,
-      description: "Connections in a group sit together in a folder of the Object Explorer.",
       value,
       confirm,
     });
@@ -382,9 +381,7 @@ export function ObjectExplorer() {
         )}
       >
         {loaded && roots.length === 0 && (
-          // The start screen and this header's + and import buttons offer the
-          // first connection, so the tree only says why it is empty.
-          <p className="p-3 text-muted-foreground">No saved connections yet.</p>
+          <p className="p-3 text-muted-foreground">No connections</p>
         )}
 
         {rows.slice(first, last).map((row) => {

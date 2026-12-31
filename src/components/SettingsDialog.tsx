@@ -31,7 +31,6 @@ import { api } from "@/lib/api";
 import { COMMANDS, commandFor, keysOf, shortcutOf, type Command } from "@/lib/commands";
 import { pauseShortcuts } from "@/lib/shortcuts";
 import { THEMES, findTheme, type Theme, type ThemeId } from "@/lib/themes";
-import { useSystemDark } from "@/lib/use-theme";
 import { cn } from "@/lib/utils";
 import { useSettingsDialog, type SettingsSection } from "@/stores/dialogs";
 import { useUpdates } from "@/stores/updates";
@@ -122,16 +121,11 @@ export function SettingsDialog() {
   );
 }
 
-function Heading({ title, description }: { title: string; description?: string }) {
-  return (
-    <div className="mb-5">
-      <h3 className="text-base font-semibold">{title}</h3>
-      {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
-    </div>
-  );
+function Heading({ title }: { title: string }) {
+  return <h3 className="mb-5 text-base font-semibold">{title}</h3>;
 }
 
-/** One setting: label and help on the left, the control on the right. */
+/** One setting: label on the left, the control on the right. Help is only for what the label cannot say. */
 function Row({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-6 border-b py-3 last:border-b-0">
@@ -250,20 +244,15 @@ function NumberField({
 function AppearanceSection() {
   const current = useSettings((s) => s.settings.appearance.theme);
   const update = useSettings((s) => s.update);
-  const systemDark = useSystemDark();
   const choose = (theme: ThemeId) => update("appearance", { theme });
 
   return (
     <>
-      <Heading title="Appearance" description="Colours of the whole app: panels, SQL editor and results grid." />
+      <Heading title="Appearance" />
       {/* A group, so the scroll fade shrinks and blurs card by card, not the whole grid. */}
       <div role="group" aria-label="Themes" className="grid grid-cols-3 gap-3">
         <ThemeCard
           name="System"
-          // Short enough for the narrowest card, like "Dark · Mica" beside it. Another
-          // theme sets the window's own mode (lib/window-theme.ts), which hides
-          // Windows' from the page, so the current mode shows only while System is on.
-          note={current === "system" ? `System · ${systemDark ? "Dark" : "Light"}` : "Follows system appearance"}
           selected={current === "system"}
           onSelect={() => choose("system")}
           preview={[findTheme("light", false), findTheme("dark", true)]}
@@ -272,7 +261,6 @@ function AppearanceSection() {
           <ThemeCard
             key={theme.id}
             name={theme.name}
-            note={theme.mica ? `${theme.kind === "dark" ? "Dark" : "Light"} · Mica` : theme.kind === "dark" ? "Dark" : "Light"}
             selected={current === theme.id}
             onSelect={() => choose(theme.id)}
             preview={[theme]}
@@ -285,13 +273,11 @@ function AppearanceSection() {
 
 function ThemeCard({
   name,
-  note,
   selected,
   onSelect,
   preview,
 }: {
   name: string;
-  note: string;
   selected: boolean;
   onSelect: () => void;
   preview: Theme[];
@@ -312,12 +298,7 @@ function ThemeCard({
         ))}
       </div>
       <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium">{name}</div>
-          <Tip label={note}>
-            <div className="truncate text-xs text-muted-foreground">{note}</div>
-          </Tip>
-        </div>
+        <div className="min-w-0 truncate text-sm font-medium">{name}</div>
         {selected && <Check className="size-4 shrink-0 text-primary" />}
       </div>
     </button>
@@ -369,8 +350,8 @@ function EditorSection() {
 
   return (
     <>
-      <Heading title="Editor" description="The SQL editor of every query tab." />
-      <Row label="Font" help="JetBrains Mono comes with Quervio; the others fall back to Consolas if not installed.">
+      <Heading title="Editor" />
+      <Row label="Font">
         <Select value={editor.fontFamily} onValueChange={(fontFamily) => update("editor", { fontFamily })}>
           <SelectTrigger className="w-52">
             <SelectValue />
@@ -401,22 +382,21 @@ function EditorSection() {
           </SelectContent>
         </Select>
       </Row>
-      <Row label="Word wrap" help="Wrap long lines instead of scrolling sideways.">
+      <Row label="Word wrap">
         <Switch checked={editor.wordWrap} onCheckedChange={(wordWrap) => update("editor", { wordWrap })} />
       </Row>
       <Row label="Line numbers">
         <Switch checked={editor.lineNumbers} onCheckedChange={(lineNumbers) => update("editor", { lineNumbers })} />
       </Row>
-      <Row label="Ligatures" help="Join pairs such as => or != into one glyph, if the font has them.">
+      <Row label="Ligatures">
         <Switch checked={editor.ligatures} onCheckedChange={(ligatures) => update("editor", { ligatures })} />
       </Row>
-      <Row label="Minimap" help="An overview of the script along the right edge.">
+      <Row label="Minimap">
         <Switch checked={editor.minimap} onCheckedChange={(minimap) => update("editor", { minimap })} />
       </Row>
 
       <h4 className="mt-8 mb-1 text-sm font-semibold">Formatting</h4>
-      <p className="mb-2 text-xs text-muted-foreground">Format Document and Format Selection (sqruff).</p>
-      <Row label="Uppercase keywords" help="SELECT, FROM, WHERE… in capitals.">
+      <Row label="Uppercase keywords">
         <Switch
           checked={formatting.uppercaseKeywords}
           onCheckedChange={(uppercaseKeywords) => update("formatting", { uppercaseKeywords })}
@@ -445,7 +425,7 @@ function ResultsSection() {
   const update = useSettings((s) => s.update);
   return (
     <>
-      <Heading title="Results" description="How result sets look in the grid." />
+      <Heading title="Results" />
       <Row label="Row density">
         <Select value={results.density} onValueChange={(density) => update("results", { density: density as Density })}>
           <SelectTrigger className="w-36">
@@ -457,7 +437,7 @@ function ResultsSection() {
           </SelectContent>
         </Select>
       </Row>
-      <Row label="Monospace font" help="Show values in JetBrains Mono, like the editor, instead of Inter.">
+      <Row label="Monospace font">
         <Switch checked={results.monospace} onCheckedChange={(monospace) => update("results", { monospace })} />
       </Row>
     </>
@@ -471,8 +451,8 @@ function QuerySection() {
   const update = useSettings((s) => s.update);
   return (
     <>
-      <Heading title="Query" description="Limits and safeguards for every execution. They apply to the next run." />
-      <Row label="Execution timeout" help="Cancel a query that runs longer than this. 0 waits forever, as SSMS.">
+      <Heading title="Query" />
+      <Row label="Execution timeout" help="0 = no limit">
         <NumberField
           label="Execution timeout"
           value={query.timeoutSeconds}
@@ -482,7 +462,7 @@ function QuerySection() {
           onChange={(timeoutSeconds) => update("query", { timeoutSeconds })}
         />
       </Row>
-      <Row label="Rows per result set" help="Reading stops here, with a message. Rows are kept in memory.">
+      <Row label="Rows per result set">
         <NumberField
           label="Rows per result set"
           value={query.maxRows}
@@ -493,7 +473,7 @@ function QuerySection() {
           onChange={(maxRows) => update("query", { maxRows })}
         />
       </Row>
-      <Row label="Text per cell" help="Longer values are cut; the value viewer says so.">
+      <Row label="Text per cell">
         <NumberField
           label="Text per cell"
           value={query.maxCellMB}
@@ -504,10 +484,7 @@ function QuerySection() {
           onChange={(maxCellMB) => update("query", { maxCellMB })}
         />
       </Row>
-      <Row
-        label="Confirm destructive statements on Production"
-        help="Ask before DELETE, UPDATE, DROP, TRUNCATE… on connections marked Production."
-      >
+      <Row label="Confirm destructive statements on Production">
         <Switch
           checked={query.confirmDestructive}
           onCheckedChange={(confirmDestructive) => update("query", { confirmDestructive })}
@@ -542,10 +519,7 @@ function ShortcutsSection() {
           the scroll would be faded and blurred as if it scrolled past the edge. */}
       <div className="shrink-0 px-8 pt-6 pb-4">
         <div className="flex items-start justify-between gap-4">
-          <Heading
-            title="Shortcuts"
-            description="Click + to record a new key combination; Esc cancels. Editing keys such as Ctrl+K Ctrl+C stay as in SSMS."
-          />
+          <Heading title="Shortcuts" />
           {/* Kept clear of the dialog's close button in the corner. */}
           <Button
             variant="outline"
@@ -565,13 +539,11 @@ function ShortcutsSection() {
         {/* Split on a "+" that has a key after it, so Ctrl++ (the + key) keeps its "+". */}
         <GlowingKeyboard highlight={preview?.shortcut.split(/\+(?=.)/) ?? []} />
         <p className="mt-2 h-5 text-xs text-muted-foreground">
-          {preview ? (
+          {preview && (
             <>
               <span className="font-mono text-foreground">{preview.shortcut || "…"}</span> · {preview.command}
               {preview.recording && " (recording)"}
             </>
-          ) : (
-            "Point at a command to see its keys."
           )}
         </p>
       </div>
@@ -752,8 +724,6 @@ const FONT_LICENCES: [string, string][] = [
   ["JetBrains Mono (SQL editor)", jetBrainsLicence],
 ];
 
-const UPDATE_HELP = "Downloaded from the Quervio releases on GitHub and installed on restart.";
-
 /**
  * A short bar at the true ratio and its percentage. The figure has a fixed
  * width, so the row neither wraps nor shifts as the digits change.
@@ -860,21 +830,18 @@ function AboutSection() {
     <>
       <div className="mb-6 flex items-center gap-4">
         <img src={prismaTile} alt="" className="size-16 rounded-2xl object-contain" draggable={false} />
-        <div>
-          <div className="text-xl font-semibold tracking-tight">Quervio</div>
-          <p className="text-sm text-muted-foreground">A fast, modern SQL Server desktop client.</p>
-        </div>
+        <div className="text-xl font-semibold tracking-tight">Quervio</div>
       </div>
       <Row label="Version">
         <span className="font-mono text-sm select-text">{versions?.app ?? "…"}</span>
       </Row>
-      <Row label="Updates" help={UPDATE_HELP}>
+      <Row label="Updates">
         <UpdateControl />
       </Row>
       <Row label="Tauri">
         <span className="font-mono text-sm select-text">{versions?.tauri ?? "…"}</span>
       </Row>
-      <Row label="Data folder" help="Saved connections, open tabs and settings. Passwords are protected by your operating system.">
+      <Row label="Data folder">
         <div className="flex max-w-80 items-center gap-1.5">
           <Tip label={dataDir && <span className="wrap-anywhere">{dataDir}</span>}>
             <span className="flex min-w-0 font-mono text-xs select-text">{middleTruncated(dataDir || "—")}</span>
@@ -883,8 +850,7 @@ function AboutSection() {
         </div>
       </Row>
 
-      <h4 className="mt-8 mb-1 text-sm font-semibold">Open source</h4>
-      <p className="mb-2 text-xs text-muted-foreground">Quervio is built on these projects.</p>
+      <h4 className="mt-8 mb-2 text-sm font-semibold">Open source</h4>
       {/* Groups, so the scroll fade shrinks and blurs row by row, not the whole list. */}
       <div role="group" aria-label="Open source licences" className="divide-y rounded-md border">
         {LICENSES.map(([name, license]) => (
@@ -895,10 +861,7 @@ function AboutSection() {
         ))}
       </div>
 
-      <h4 className="mt-8 mb-1 text-sm font-semibold">Fonts</h4>
-      <p className="mb-2 text-xs text-muted-foreground">
-        Bundled with Quervio under the SIL Open Font License 1.1, which travels with them.
-      </p>
+      <h4 className="mt-8 mb-2 text-sm font-semibold">Fonts</h4>
       <div role="group" aria-label="Font licences" className="divide-y rounded-md border">
         {FONT_LICENCES.map(([name, text]) => (
           <details key={name} className="group px-3 py-1.5 text-sm">

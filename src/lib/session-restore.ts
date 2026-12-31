@@ -79,7 +79,7 @@ export async function saveNow(): Promise<boolean> {
       return true;
     } catch {
       if (!saveFailed) toast.warning("Query tabs could not be saved", {
-        description: "Save your SQL files before closing. Automatic recovery is temporarily unavailable.",
+        description: "Save your SQL files before closing.",
         action: { label: "Retry", onClick: () => { void saveNow(); } },
       });
       saveFailed = true;
@@ -124,18 +124,18 @@ async function restoreSnapshot() {
         });
       }));
       if (missing) toast.warning("Some Saved Connections are unavailable", {
-        description: "Their SQL has been kept in disconnected query tabs.",
+        description: "Their tabs are disconnected.",
       });
     }
     if (recovered) toast.warning("Query tabs recovered", {
-      description: "The latest snapshot was unavailable. Your tabs were restored from the previous copy; recent edits may be missing.",
+      description: "Recent edits may be missing.",
     });
     restored = true;
     restoreFailed = false;
   } catch {
     restoreFailed = true;
     toast.warning("Query tabs could not be restored", {
-      description: "Recovery files have been kept. Save any new SQL to files before closing.",
+      description: "Save any new SQL to files before closing.",
       action: { label: "Retry recovery", onClick: () => { void restoreTabs(); } },
     });
   }

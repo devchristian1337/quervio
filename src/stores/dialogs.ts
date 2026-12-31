@@ -143,7 +143,6 @@ export const useConnectDialog = create<{
 
 export interface NameRequest {
   title: string;
-  description: string;
   value: string;
   confirm: string;
 }

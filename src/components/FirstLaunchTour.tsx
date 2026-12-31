@@ -5,42 +5,42 @@ import { useConnections } from "@/stores/connections";
 const STEPS: TourStep[] = [
   {
     title: "Welcome to Quervio",
-    content: "A quick tour of your SQL Server workspace. Use Next and Back, or the arrow keys. You can leave at any time with Esc.",
+    content: "A quick tour of the workspace.",
     placement: "center",
   },
   {
     target: '[data-tour="new-connection"]',
     title: "Add your first SQL Server",
-    content: "Use New connection to save a server, choose authentication and set its environment. Already using SSMS? The import button next to it brings in registered servers.",
+    content: "Or import your servers from SSMS with the button next to it.",
     placement: "bottom",
   },
   {
     target: "[data-explorer]",
     title: "Explore your databases",
-    content: "Expand a saved connection to browse databases, tables, views and stored procedures. Select a server or database, then use New query in the toolbar.",
+    content: "Select a server or database, then New query.",
   },
   {
     target: '[data-tour="query-area"]',
     title: "Write and run queries",
-    content: "Each query tab keeps its own SQL session. Write a script in the editor, then use Execute to run the script or selection. Results and server messages appear below it.",
+    content: "Execute runs the selection, or the whole script. Each tab has its own session.",
     placement: "center",
   },
   {
     target: '[data-tour="command-search"]',
     title: "Find a command quickly",
-    content: "Search commands finds actions, tools, open tabs and saved connections. The button shows your current keyboard shortcut.",
+    content: "Actions, tools, open tabs and connections.",
     placement: "bottom",
   },
   {
     target: '[data-tour="tools"]',
     title: "Your management tools",
-    content: "Open monitoring, designers, backup and restore, security and more from Tools. Available operations depend on the selected server and your permissions.",
+    content: "Monitoring, designers, backup, security and more.",
     placement: "bottom",
   },
   {
     target: '[data-tour="settings"]',
     title: "Make Quervio your own",
-    content: "Choose your theme, editor preferences and keyboard shortcuts in Settings. You're ready: close this tour and add or open a saved connection.",
+    content: "Theme, editor and keyboard shortcuts.",
     placement: "top",
   },
 ];

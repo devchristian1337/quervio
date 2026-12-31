@@ -52,14 +52,7 @@ export function SafetyDialogs() {
               <TriangleAlert className="size-5" /> Destructive statements on Production
             </DialogTitle>
             <DialogDescription>
-              {shownDestructive?.tabTitle} is connected to <strong>{shownDestructive?.connectionName}</strong>, a
-              Production server. Check{" "}
-              {findings.length === 0
-                ? "the script"
-                : findings.length === 1
-                  ? "this statement"
-                  : `these ${numberFormat.format(findings.length)} statements`}{" "}
-              before running:
+              {shownDestructive?.tabTitle} · <strong>{shownDestructive?.connectionName}</strong>
             </DialogDescription>
           </DialogHeader>
           <ul className="max-h-64 space-y-1 overflow-auto rounded border p-2 font-mono text-xs">
@@ -99,14 +92,11 @@ export function SafetyDialogs() {
       </Dialog>
 
       <Dialog open={!!transactions} onOpenChange={(open) => !open && transactions?.resolve("cancel")}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent aria-describedby={undefined} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-amber-500">
               <TriangleAlert className="size-5" /> Open transactions
             </DialogTitle>
-            <DialogDescription>
-              Closing ends the session. Commit or roll back its open transactions first.
-            </DialogDescription>
           </DialogHeader>
           <ul className="max-h-64 space-y-1 overflow-auto text-sm">
             {shownTransactions?.tabs.map((tab, index) => (
@@ -133,10 +123,9 @@ export function SafetyDialogs() {
       </Dialog>
 
       <Dialog open={!!unsaved} onOpenChange={(open) => !open && unsaved?.resolve("cancel")}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent aria-describedby={undefined} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Save changes to {shownUnsaved?.title}?</DialogTitle>
-            <DialogDescription>Your changes are lost if you close without saving.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button autoFocus variant="outline" onClick={() => unsaved?.resolve("cancel")}>
@@ -151,13 +140,9 @@ export function SafetyDialogs() {
       </Dialog>
 
       <Dialog open={!!deleteConnection} onOpenChange={(open) => !open && deleteConnection?.resolve(false)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent aria-describedby={undefined} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete {shownDeleteConnection?.name}?</DialogTitle>
-            <DialogDescription>
-              Quervio forgets this connection and its saved password. The server and its databases are not
-              touched.
-            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button autoFocus variant="outline" onClick={() => deleteConnection?.resolve(false)}>
@@ -187,7 +172,7 @@ function NamePrompt() {
   const trimmed = name.trim();
   return (
     <Dialog open={!!request} onOpenChange={(open) => !open && request?.resolve(null)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-md">
         <form
           className="contents"
           onSubmit={(event) => {
@@ -197,7 +182,6 @@ function NamePrompt() {
         >
           <DialogHeader>
             <DialogTitle>{shown?.title}</DialogTitle>
-            <DialogDescription>{shown?.description}</DialogDescription>
           </DialogHeader>
           <Input autoFocus aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} />
           <DialogFooter>

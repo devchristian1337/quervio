@@ -367,11 +367,6 @@ export function Security({ context }: { context: Context }) {
           <h2 className="border-b pb-2 text-sm font-medium">
             Effective permissions of the current login
           </h2>
-          <Notice>
-            Explicit permission rows do not include every permission inherited
-            through roles. Use the current-login effective-permission query
-            below.
-          </Notice>
           <ReadTable
             context={context}
             resource={{ kind: "effectivePermissions", server }}
@@ -498,9 +493,8 @@ export function Encryption({ context }: { context: Context }) {
             label="Preview TDE operation"
           />
           <Notice>
-            Certificate and private-key backups are required to restore
-            TDE-protected databases on another server. Disabling encryption does
-            not delete the certificate.
+            Without the certificate and private key backups, the database cannot
+            be restored on another server.
           </Notice>
         </>
       )}
@@ -615,9 +609,8 @@ export function Encryption({ context }: { context: Context }) {
             write
           />
           <Notice>
-            SqlClient and SMO migrate data using the current Windows user's
-            certificate keys. This operation can read and rewrite the entire
-            column.
+            Rewrites the entire column. Requires the SqlServer PowerShell module,
+            version 22 or later.
           </Notice>
         </>
       )}
@@ -641,9 +634,7 @@ export function MicrosoftQuery({ context }: { context: Context }) {
   return (
     <div className="flex flex-col gap-3 overflow-auto">
       <Notice>
-        Microsoft SqlClient query with Always Encrypted enabled. Each execution
-        uses a separate session and closes it on completion; open transactions
-        are rolled back when it closes.
+        Each run uses its own session: open transactions are rolled back.
       </Notice>
       <Check
         label="Microsoft Entra interactive authentication"
@@ -657,8 +648,7 @@ export function MicrosoftQuery({ context }: { context: Context }) {
         onChange={(e) => setQuery(e.target.value)}
       />
       <label className="text-xs text-muted-foreground">
-        Typed parameters: JSON array with name, type, value and optional size,
-        precision, scale
+        Parameters: JSON array of name, type, value (size, precision, scale)
       </label>
       <textarea
         aria-label="Typed SqlClient parameters"

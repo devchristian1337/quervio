@@ -52,7 +52,7 @@ test("deleting the last server preserves its group", async ({ page }) => {
     await useConnections.getState().load();
   });
   await expect(group).toBeVisible();
-  await expect(page.getByRole("tree").getByText("No saved connections yet.", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tree").getByText("No connections", { exact: true })).toHaveCount(0);
   await group.click({ button: "right" });
   await page.getByRole("menuitem", { name: "New connection in Madonnina…", exact: true }).click();
   await expect(page.getByLabel("Group", { exact: true })).toHaveValue("Madonnina");

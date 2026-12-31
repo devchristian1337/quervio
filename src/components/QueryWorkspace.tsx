@@ -290,7 +290,7 @@ function DatabaseSelector({ tab }: { tab: QueryTab }) {
       // controls: a quick one would make it blink. The store refuses a switch meanwhile.
       disabled={tab.longRunning || (tab.status !== "ready" && tab.status !== "executing") || tab.metadataAvailable === false}
     >
-      <Tip label="Current database (USE)" wrap>
+      <Tip label="Current database" wrap>
         <SelectTrigger
           size="sm"
           // As tall as the toolbar buttons; the size="sm" rule alone is 32 px.
@@ -414,28 +414,18 @@ function Toolbar({ tab }: { tab: QueryTab }) {
           <SelectItem value="actual">Actual plan</SelectItem>
         </SelectContent>
       </Select>
-      <Tip label="SQLCMD includes, variables and commands are expanded and reviewed before execution">
-        <label
-          className="ml-1 flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
-          onFocus={(event) => {
-            // A label click focuses the checkbox after pointerup, when the tooltip can reopen.
-            if (!event.target.matches(":focus-visible")) event.preventDefault();
-          }}
-        >
-          <Checkbox
-            disabled={executing}
-            checked={tab.sqlcmdMode ?? false}
-            onCheckedChange={(checked) => useQueries.getState().setSqlcmdMode(tab.id, checked === true)}
-          />
-          SQLCMD
-        </label>
-      </Tip>
+      <label className="ml-1 flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+        <Checkbox
+          disabled={executing}
+          checked={tab.sqlcmdMode ?? false}
+          onCheckedChange={(checked) => useQueries.getState().setSqlcmdMode(tab.id, checked === true)}
+        />
+        SQLCMD
+      </label>
       {environment && (
-        <Tip label={environment === "production" ? "Destructive statements ask for confirmation on this server" : undefined}>
-          <span className={cn("ml-2 shrink-0 rounded px-2 py-0.5 text-xs font-medium", ENVIRONMENTS[environment].pill)}>
-            {ENVIRONMENTS[environment].label}
-          </span>
-        </Tip>
+        <span className={cn("ml-2 shrink-0 rounded px-2 py-0.5 text-xs font-medium", ENVIRONMENTS[environment].pill)}>
+          {ENVIRONMENTS[environment].label}
+        </span>
       )}
       {tab.status === "connecting" && (
         <span className="ml-2 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -443,7 +433,7 @@ function Toolbar({ tab }: { tab: QueryTab }) {
         </span>
       )}
       {tab.status === "disconnected" && (
-        <Tip label="Open a new Session on this tab's saved connection. Temporary tables and SET options start over." wrap>
+        <Tip label="Temporary tables and SET options are lost" wrap>
           <Button size="sm" variant="outline" className="ml-2 h-7" onClick={() => void useQueries.getState().reconnect(tab.id)}>
             <RefreshCw /> Reconnect
           </Button>

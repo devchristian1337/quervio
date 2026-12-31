@@ -214,7 +214,7 @@ export function TableDesigner({ tab }: { tab: ToolTab }) {
         />
       </div>
       {error && <Notice error>{error}</Notice>}
-      {!loaded && !error && <Notice>Loading table metadata…</Notice>}
+      {!loaded && !error && <Notice busy>Loading…</Notice>}
       {loaded && (
         <>
           <div
@@ -387,13 +387,6 @@ export function TableDesigner({ tab }: { tab: ToolTab }) {
             script={script}
             label={original ? "Preview table changes" : "Preview CREATE TABLE"}
           />
-          {original && (
-            <Notice>
-              Only edited columns are changed. Existing keys, indexes,
-              permissions and storage settings are preserved. Use the
-              constraints controls for keys and indexes.
-            </Notice>
-          )}
           <h2 className="mt-2 border-b pb-2 text-sm font-medium">
             Constraints and indexes
           </h2>
@@ -525,15 +518,15 @@ export function ViewDesigner({ tab }: { tab: ToolTab }) {
             [
               "visual",
               tab.objectId
-                ? "Graphical replacement (review before applying)"
+                ? "Graphical replacement"
                 : "Graphical designer",
             ],
           ]}
         />
       </div>
       {error && <Notice error>{error}</Notice>}
-      {indexedView && <Notice>Changing this indexed view requires an explicit migration that preserves its indexes. The designer will not apply an ALTER automatically.<Button variant="outline" onClick={()=>void useQueries.getState().open(tab.connectionId,tab.database,{text:definition,dirty:true})}>Open definition in query</Button></Notice>}
-      {protectedView && !indexedView && <Notice>The original view options are retained in SQL. Graphical replacement is unavailable for this definition.</Notice>}
+      {indexedView && <Notice>ALTER would drop the indexes of this view: change it from a query.<Button variant="outline" onClick={()=>void useQueries.getState().open(tab.connectionId,tab.database,{text:definition,dirty:true})}>Open definition in query</Button></Notice>}
+      {protectedView && !indexedView && <Notice>Graphical replacement is unavailable for this definition.</Notice>}
       {sqlMode ? (
         <textarea
           aria-label="View SQL definition"

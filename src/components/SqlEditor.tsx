@@ -55,9 +55,7 @@ async function formatEdits(model: monaco.editor.ITextModel, range: monaco.IRange
     const end = model.getOffsetAt({ lineNumber: range.endLineNumber, column: range.endColumn });
     const formatted = await formatRange(model.getValue(), start, end, useSettings.getState().settings.formatting);
     if (formatted.unparsedLine !== null) {
-      toast.info(`Line ${formatted.unparsedLine} was left as written`, {
-        description: "The formatter could not read the statement there; the rest is formatted.",
-      });
+      toast.info(`Line ${formatted.unparsedLine} could not be formatted`);
     }
     return formatted.text === model.getValueInRange(range) ? [] : [{ range, text: formatted.text }];
   } catch (error) {

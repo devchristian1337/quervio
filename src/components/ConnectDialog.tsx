@@ -5,7 +5,6 @@ import { Checkbox } from "@/components/ui/radix-checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -79,11 +78,11 @@ export function ConnectDialog({ editing, preset, open, onOpenChange, onSaved }: 
   // What still blocks Test and Save, said under the buttons it disables.
   const missing =
     draft.server.trim() === ""
-      ? "Enter a server name to test or save."
+      ? "Enter a server name."
       : isSql && userName.trim() === ""
-        ? "Enter a login to test or save."
+        ? "Enter a login."
         : isSql && password === "" && !keepsPassword
-          ? "Enter the password to test or save."
+          ? "Enter the password."
           : null;
   const canSubmit = missing === null;
   const warning = transportWarning(draft);
@@ -125,16 +124,13 @@ export function ConnectDialog({ editing, preset, open, onOpenChange, onSaved }: 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg" onEscapeKeyDown={(event) => {
+      <DialogContent aria-describedby={undefined} className="sm:max-w-lg" onEscapeKeyDown={(event) => {
         // Escape closes the current suggestions before the connection dialog.
         if (["database", "group"].some((id) => document.getElementById(id)?.getAttribute("aria-expanded") === "true")) event.preventDefault();
       }}>
         <form onSubmit={submit} autoComplete="off" className="grid gap-4">
           <DialogHeader>
             <DialogTitle>{editing ? "Edit connection" : "New connection"}</DialogTitle>
-            <DialogDescription>
-              Passwords are protected by your operating system and never stored in plain text.
-            </DialogDescription>
           </DialogHeader>
 
           <Field label="Server name" htmlFor="server">

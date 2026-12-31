@@ -55,9 +55,9 @@ export function CommandPalette({ context, onPointerDismiss }: { context: Context
         else previousFocus.current?.focus();
       }}
     >
-      <CommandInput aria-label="Search commands" placeholder="Search commands, tools, tabs or connections…" value={search} onValueChange={setSearch} />
+      <CommandInput aria-label="Search commands" placeholder="Search…" value={search} onValueChange={setSearch} />
       <CommandList label="Commands">
-        <CommandEmpty>No matching commands, tabs or connections.</CommandEmpty>
+        <CommandEmpty>No matches</CommandEmpty>
         <CommandGroup heading="Quick actions">
           <CommandItem value="action-new-query" keywords={["New query", "SQL"]} disabled={!context.connectionId} onSelect={() => select(() => newQuery(context.connectionId, context.database))}>
             <Plus /><span>New query</span>{shortcut("newQuery")}
@@ -121,16 +121,13 @@ export function CommandPalette({ context, onPointerDismiss }: { context: Context
             <CommandGroup heading="New query on connection">
               {connections.map((connection) => (
                 <CommandItem key={connection.id} value={`connection-${connection.id}`} keywords={[displayName(connection), connection.group ?? "", connection.defaultDatabase ?? "", "connection", "new query"]} onSelect={() => select(() => newQuery(connection.id, connection.defaultDatabase))}>
-                  <Database /><span className="min-w-0 flex-1"><span className="block truncate">{displayName(connection)}</span><span className="block truncate text-xs text-muted-foreground">{connection.defaultDatabase ?? "Default database"}</span></span>
+                  <Database /><span className="min-w-0 flex-1"><span className="block truncate">{displayName(connection)}</span>{connection.defaultDatabase && <span className="block truncate text-xs text-muted-foreground">{connection.defaultDatabase}</span>}</span>
                 </CommandItem>
               ))}
             </CommandGroup>
           </>
         )}
       </CommandList>
-      <div className="flex items-center gap-4 border-t px-4 py-2 text-xs text-muted-foreground" aria-hidden="true">
-        <span>↑ ↓ Navigate</span><span>Enter Select</span><span className="ml-auto">Esc Close</span>
-      </div>
     </CommandDialog>
   );
 }

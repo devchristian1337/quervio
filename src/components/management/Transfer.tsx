@@ -112,7 +112,7 @@ export function Transfer({ context }: { context: Context }) {
       <div className="flex items-end gap-3">
         <div className="flex-1">
           <Text
-            label="Local file path"
+            label={mode === "export" ? "Local file path (.csv or .xlsx)" : "Local file path"}
             value={path}
             onChange={(v) => {
               setPath(v);
@@ -145,7 +145,7 @@ export function Transfer({ context }: { context: Context }) {
             onChange={setSource}
             options={[
               ["file", "CSV / Excel file"],
-              ["odbc", "Database through installed 64-bit ODBC driver"],
+              ["odbc", "ODBC database (64-bit driver)"],
             ]}
           />
           {source === "file" ? (
@@ -170,7 +170,7 @@ export function Transfer({ context }: { context: Context }) {
           ) : (
             <>
               <Text
-                label="ODBC source connection string (not saved)"
+                label="ODBC connection string"
                 value={sourceConnection}
                 onChange={setSourceConnection}
                 type="password"
@@ -290,12 +290,12 @@ export function Transfer({ context }: { context: Context }) {
                               )}
                               {source === "file" && (
                               <Check
-                              label="Decode Quervio CSV backslash escaping (enable for files exported by Quervio)"
+                              label="Decode backslash escaping (files exported by Quervio)"
                               checked={backslashEscaping}
                               onChange={setBackslashEscaping}
                             />
           )}
-          <Field label="Column mapping JSON" htmlFor="column-mapping">
+          <Field label="Column mapping JSON (source: destination)" htmlFor="column-mapping">
             <textarea
               id="column-mapping"
               className={cn(textareaClass, "min-h-24")}
@@ -305,21 +305,12 @@ export function Transfer({ context }: { context: Context }) {
                 setMapping(e.target.value);
               }}
             />
-            <p className="text-xs text-muted-foreground">
-              Source names to destination names. Omitted names map identically.
-            </p>
           </Field>
           <Check
             label="Keep source identity values"
             checked={keepIdentity}
             onChange={setKeepIdentity}
           />
-          <Notice>
-            Import uses one destination transaction, validates constraints and
-            rolls back on conversion or transfer errors. CSV uses \N for NULL; a
-            leading backslash in a non-NULL value is escaped with another
-            backslash.
-          </Notice>
           {validation ? (
             <Notice error>{validation}</Notice>
           ) : (
@@ -334,20 +325,12 @@ export function Transfer({ context }: { context: Context }) {
         </>
       )}
       {mode === "export" && (
-        <>
-          <Notice>
-            Choose .csv or .xlsx. Excel exports include filters and a frozen
-            header. Numbers and dates that would lose precision stay as text.
-            CSV rejects formula-like text in values or column names. Use .xlsx
-            to preserve these values safely as text.
-          </Notice>
-          <BridgeOperation
-            context={context}
-            action="export"
-            args={{ path, schema, table }}
-            label="Export table"
-          />
-        </>
+        <BridgeOperation
+          context={context}
+          action="export"
+          args={{ path, schema, table }}
+          label="Export table"
+        />
       )}
       {mode === "script" && (
         <>
@@ -362,7 +345,7 @@ export function Transfer({ context }: { context: Context }) {
             ]}
           />
           <Text
-            label="Objects (schema.name, comma separated; empty = all user objects)"
+            label="Objects (schema.name, comma separated; empty = all)"
             value={objects}
             onChange={setObjects}
           />

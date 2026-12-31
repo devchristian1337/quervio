@@ -155,16 +155,14 @@ export function SsmsImportDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl">
+      <DialogContent {...(!file && !isLinux && { "aria-describedby": undefined })} className="flex max-h-[85vh] flex-col sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Import from SSMS</DialogTitle>
-          <DialogDescription>
-            {file
-              ? `Registered servers in ${file.split(/[\\/]/).pop()}.`
-              : isLinux
-                ? "Import Registered Servers from an exported SSMS file. Re-enter saved passwords on Linux."
-                : "The Registered Servers and recent connections of SQL Server Management Studio on this PC. Saved passwords come along, still encrypted for your Windows user."}
-          </DialogDescription>
+          {(file || isLinux) && (
+            <DialogDescription>
+              {[file?.split(/[\\/]/).pop(), isLinux && "Saved passwords must be entered again."].filter(Boolean).join(" · ")}
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         <div className="flex items-center justify-between gap-3">
@@ -188,7 +186,7 @@ export function SsmsImportDialog() {
           <p className="py-4 text-sm text-muted-foreground">
             {file
               ? "This file has no Database Engine servers."
-              : "SSMS has no saved connections on this PC. Export the Registered Servers from SSMS on another PC (Registered Servers › Tasks › Export) and choose the file."}
+              : "SSMS has no saved connections on this PC."}
           </p>
         ) : (
           <ScrollFade className="scrollbar-inset -mx-6 min-h-0 flex-1 px-6">
@@ -220,7 +218,7 @@ export function SsmsImportDialog() {
 
         <DialogFooter className="items-center sm:justify-between">
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Environment when the name says none</span>
+            <span className="text-muted-foreground">Default environment</span>
             <Select value={environment} onValueChange={(value) => setEnvironment(value as Environment)}>
               <SelectTrigger size="sm" className="w-40">
                 <SelectValue />

@@ -17,50 +17,6 @@ test.beforeEach(async ({ page }) => {
   ).toBeVisible();
 });
 
-test("SQLCMD tooltip stays dismissed during repeated clicks", async ({ page }) => {
-  const newQuery = page.getByRole("button", { name: "New query on Mock server", exact: true });
-  await newQuery.click();
-  const checkbox = page.getByRole("checkbox", { name: "SQLCMD", exact: true });
-  const label = page.getByText("SQLCMD", { exact: true });
-  const tooltip = page.getByRole("tooltip").filter({ hasText: "SQLCMD includes" });
-
-  await label.hover();
-  await expect(tooltip).toHaveCount(1);
-  await label.evaluate((element) => {
-    const observer = new MutationObserver((records) => {
-      const reopened = records.some((record, index) => {
-        const nextState = records[index + 1]?.oldValue ?? element.getAttribute("data-state");
-        return record.oldValue === "closed" && nextState !== "closed";
-      });
-      if (reopened) {
-        element.setAttribute("data-tooltip-reopened", "");
-      }
-    });
-    observer.observe(element, { attributeFilter: ["data-state"], attributeOldValue: true });
-  });
-  for (const [target, checked] of [[label, true], [checkbox, false], [label, true]] as const) {
-    await target.click();
-    await expect(checkbox).toBeChecked({ checked });
-    await expect(tooltip).toHaveCount(0);
-  }
-
-  expect(await label.getAttribute("data-tooltip-reopened")).toBeNull();
-
-  const tools = page.getByRole("button", { name: "Tools", exact: true });
-  await tools.hover();
-  await label.hover();
-  await expect(tooltip).toHaveCount(1);
-
-  await tools.hover();
-  await expect(tooltip).toHaveCount(0);
-  await tools.focus();
-  await page.keyboard.press("Tab");
-  await checkbox.focus();
-  await expect(tooltip).toHaveCount(1);
-  await page.keyboard.press("Escape");
-  await expect(tooltip).toHaveCount(0);
-});
-
 test("SQLCMD include access is approved separately from script execution", async ({ page }) => {
   await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
   // Monaco's EditContext exposes a zero-size accessibility textbox; click
@@ -72,7 +28,7 @@ test("SQLCMD include access is approved separately from script execution", async
   await page.getByRole("button", { name: "Execute", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Allow SQLCMD include file access?", exact: true })).toBeVisible();
-  await expect(dialog).toContainText("using your operating system account");
+  await expect(dialog).toContainText("with your operating system account");
   await expect(dialog.getByRole("button", { name: "Confirm and execute SQLCMD", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -203,7 +159,7 @@ test("restore requires a log for STOPAT and includes the time once a log is sele
   await page.getByRole("button", { name: "Inspect backup media" }).click();
   const headers = page.getByText("SalesDB", { exact: true });
   await headers.first().click();
-  await page.getByLabel(/Destination database \(existing/).fill("SalesCopy");
+  await page.getByLabel("Destination database").fill("SalesCopy");
   const preview = page.getByRole("button", { name: "Preview backup / restore" });
   await expect(preview).toBeEnabled();
   await page.getByLabel(/STOPAT/).fill("2026-01-05T10:35");
@@ -359,7 +315,7 @@ test("a deployment preview is no approval for options changed while it was gener
   await page.getByRole("checkbox", { name: "Drop destination objects absent from the package" }).check();
   await finish(0);
   // The report says nothing about the objects the new option would drop.
-  await expect(page.getByText("The options changed while this was running", { exact: false })).toBeVisible();
+  await expect(page.getByText("The options changed. Run it again.", { exact: true })).toBeVisible();
   await expect(publish).toHaveCount(0);
 
   await page.getByRole("button", { name: "Generate deployment preview", exact: true }).click();

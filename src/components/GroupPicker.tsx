@@ -56,7 +56,7 @@ export function GroupPicker({ groups, value, onChange }: {
     >
       <Combobox.Control className="relative">
         <Combobox.Input asChild>
-          <Input placeholder="None: at the top of the Object Explorer" className="pr-9" />
+          <Input placeholder="None" className="pr-9" />
         </Combobox.Input>
         <Combobox.Trigger className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <ChevronDown className="size-4" />
@@ -72,7 +72,7 @@ export function GroupPicker({ groups, value, onChange }: {
               </Combobox.Item>
             ))}
           </Combobox.List>
-          {collection.items.length === 0 && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">No matching groups. You can type a new name.</p>}
+          {collection.items.length === 0 && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">No matching groups</p>}
         </Combobox.Content>
       </Combobox.Positioner>
     </Combobox.Root>

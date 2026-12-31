@@ -15,16 +15,17 @@ export function SqlcmdConfirmation() {
   const fileAccess = pending?.purpose === "fileAccess";
   return (
     <Dialog open={!!pending} onOpenChange={(open) => !open && answer(false)}>
-      <DialogContent className="flex max-h-[90vh] max-w-4xl flex-col">
+      <DialogContent {...(!fileAccess && !pending?.localCommands && { "aria-describedby": undefined })} className="flex max-h-[90vh] max-w-4xl flex-col">
         <DialogHeader>
           <DialogTitle>{fileAccess ? "Allow SQLCMD include file access?" : "Review expanded SQLCMD script"}</DialogTitle>
-          <DialogDescription>
-            {fileAccess
-              ? "Preparing this script reads its :r include files and any nested includes. Network paths, mapped drives or links may contact remote servers using your operating system account. Allow file access only if you trust this script. You will review the expanded script separately before anything executes."
-              : pending?.localCommands
-              ? "This script includes local commands or file writes. Confirming authorizes those exact operations as well as the SQL batches and target switches below."
-              : "Includes and variables have been expanded. Confirm the batches and server switches before execution."}
-          </DialogDescription>
+          {/* Only what the two consents risk; an ordinary expanded script speaks for itself. */}
+          {(fileAccess || pending?.localCommands) && (
+            <DialogDescription>
+              {fileAccess
+                ? "Network paths may contact remote servers with your operating system account. Nothing runs yet."
+                : "This script runs local commands or writes files."}
+            </DialogDescription>
+          )}
         </DialogHeader>
         <pre className={cn(codeClass, "min-h-0 flex-1")}>
           {pending?.script}

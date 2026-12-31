@@ -31,60 +31,36 @@ export function StartScreen() {
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-10 px-10 pt-12 pb-10">
         <header className="flex items-center gap-4">
           <img src={prisma} alt="" className="size-12 object-contain select-none" draggable={false} />
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold tracking-tight">Quervio</h1>
-            <p className="text-muted-foreground">
-              {connections.length === 0
-                ? "Add a SQL Server to start writing queries."
-                : `${connections.length} saved ${connections.length === 1 ? "connection" : "connections"}. Open a query on one.`}
-            </p>
-          </div>
+          <h1 className="min-w-0 flex-1 text-2xl font-semibold tracking-tight">Quervio</h1>
         </header>
 
         <section aria-labelledby="start-connections">
-          {/* The actions sit on the list they add to; with no list yet, the empty
-              box below carries them, so they show once either way. */}
           <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <h2 id="start-connections" className="text-sm font-medium">
               Connections
             </h2>
-            {connections.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => showImport()}>
-                  <Import /> Import from SSMS
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => showConnect()}>
-                  <Plus /> New connection
-                </Button>
-              </div>
-            )}
-          </div>
-          {loaded && connections.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-dashed px-4 py-3">
-              <span className="text-muted-foreground">No saved connections yet.</span>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => showImport()}>
-                  <Import /> Import from SSMS
-                </Button>
-                <Button size="sm" onClick={() => showConnect()}>
-                  <Plus /> New connection
-                </Button>
-              </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => showImport()}>
+                <Import /> Import from SSMS
+              </Button>
+              {/* The first step with no connection yet, one of many after. */}
+              <Button size="sm" variant={loaded && connections.length === 0 ? "default" : "outline"} onClick={() => showConnect()}>
+                <Plus /> New connection
+              </Button>
             </div>
-          ) : (
-            byGroup(connections).map(({ group, connections: inGroup }) => (
-              // ScrollFade treats <ul> natively as a row group, keeping valid list semantics for <li>.
-              <ul key={group ?? ""} aria-label={group ?? "Ungrouped"} className="@container border-t">
-                {/* Wraps rather than truncates: nested SSMS groups differ at the end. */}
-                {group !== null && (
-                  <li className="flex min-h-8 items-end px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground">{group}</li>
-                )}
-                {inGroup.map((connection) => (
-                  <ConnectionRow key={connection.id} connection={connection} />
-                ))}
-              </ul>
-            ))
-          )}
+          </div>
+          {byGroup(connections).map(({ group, connections: inGroup }) => (
+            // ScrollFade treats <ul> natively as a row group, keeping valid list semantics for <li>.
+            <ul key={group ?? ""} aria-label={group ?? "Ungrouped"} className="@container border-t">
+              {/* Wraps rather than truncates: nested SSMS groups differ at the end. */}
+              {group !== null && (
+                <li className="flex min-h-8 items-end px-1 pt-2 pb-1 text-xs font-medium text-muted-foreground">{group}</li>
+              )}
+              {inGroup.map((connection) => (
+                <ConnectionRow key={connection.id} connection={connection} />
+              ))}
+            </ul>
+          ))}
         </section>
 
         <section aria-labelledby="start-shortcuts">
@@ -163,11 +139,11 @@ function ConnectionRow({ connection }: { connection: SavedConnection }) {
 function Shortcut({ id }: { id: CommandId }) {
   const key = useShortcutLabel(id);
   const labels: Partial<Record<CommandId, string>> = {
-    newQuery: "New query on the selected server",
-    execute: "Execute the script or selection",
-    openFile: "Open a .sql file",
-    format: "Format the script",
-    toggleResults: "Show or hide the results",
+    newQuery: "New query",
+    execute: "Execute",
+    openFile: "Open file",
+    format: "Format",
+    toggleResults: "Show or hide results",
     settings: "Settings",
   };
   return (

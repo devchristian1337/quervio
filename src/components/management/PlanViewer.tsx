@@ -319,10 +319,7 @@ export function PlanViewer({
           )}
         </div>
       ) : (
-        <Notice>
-          Request an estimated or actual plan from the query toolbar, or open a
-          .sqlplan file.
-        </Notice>
+        <Notice>No plan</Notice>
       )}
     </section>
   );

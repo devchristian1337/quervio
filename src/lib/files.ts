@@ -37,9 +37,7 @@ export async function openFile(target?: { connectionId: string; database: string
   const context = target ?? useExplorer.getState().context;
   const connectionId = context?.connectionId ?? active?.connectionId;
   if (!connectionId) {
-    toast.error("Select a server first", {
-      description: "A script opens on the server selected in the Object Explorer.",
-    });
+    toast.error("Select a server first");
     return;
   }
   const path = await open({ multiple: false, filters: FILTERS });
@@ -98,7 +96,7 @@ export async function closeTab(id: string): Promise<boolean> {
   const text = modelText(id) ?? tab.initialText;
   let acceptedText = text;
   const keepOpen = () => {
-    toast.info("Tab kept open", { description: "The script has changes that were not saved. Save again to close it." });
+    toast.info("Tab kept open", { description: "Some changes are not saved." });
     return false;
   };
   if (tab.dirty && (tab.filePath || text.trim() !== "")) {

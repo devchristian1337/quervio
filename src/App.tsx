@@ -93,7 +93,7 @@ function useSettingsWarning() {
   useEffect(() => {
     if (!settingsLoadFailed()) return;
     const timer = setTimeout(() => toast.warning("Your settings could not be read", {
-      description: "Quervio is using the defaults. The first change you make keeps the old file as settings.json.bak.",
+      description: "The defaults are in use. Your next change keeps the old file as settings.json.bak.",
     }), 0);
     return () => clearTimeout(timer);
   }, []);

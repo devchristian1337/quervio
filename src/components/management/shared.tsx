@@ -457,7 +457,7 @@ export function DataGrid({
         </tbody>
       </table>
       {data.rows.length === 0 && (
-        <p className="px-3 py-2 text-sm text-muted-foreground">No rows returned.</p>
+        <p className="px-3 py-2 text-sm text-muted-foreground">No rows</p>
       )}
       {data.truncated && (
         <p className="px-3 py-2 text-xs text-muted-foreground">
@@ -630,8 +630,7 @@ export function Operation({
       setDone(true);
       invalidateCatalog();
       setProgress(
-        messages.join("\n") ||
-          "Operation completed. Refresh to verify the server state.",
+        messages.join("\n"),
       );
       onApplied?.();
     } catch (e) {
@@ -689,8 +688,7 @@ export function Operation({
               {done ? "Operation completed" : "Confirm server operation"}
             </DialogTitle>
             <DialogDescription>
-              {preview?.server} · {preview?.database} · Preview expires after
-              five minutes
+              {preview?.server} · {preview?.database}
             </DialogDescription>
           </DialogHeader>
           <pre className={cn(codeClass, "min-h-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]")}>
@@ -816,7 +814,7 @@ export function BridgeOperation({
         operationId,
       );
       if (!write && onResult && (!mounted.current || latestInputs.current !== inputs)) {
-        setProgress("The options changed while this was running. Run it again with the current ones.");
+        setProgress("The options changed. Run it again.");
         return;
       }
       preparedToken.current = null;
@@ -866,8 +864,7 @@ export function BridgeOperation({
           <DialogHeader>
             <DialogTitle>{label}</DialogTitle>
             <DialogDescription>
-              {prepared?.server} · {prepared?.database}. Review the destination
-              and options before applying.
+              {prepared?.server} · {prepared?.database}
             </DialogDescription>
           </DialogHeader>
           <pre className={cn(codeClass, "max-h-80 whitespace-pre-wrap [overflow-wrap:anywhere]")}>

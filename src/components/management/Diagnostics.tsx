@@ -46,12 +46,10 @@ import {
 } from "./shared";
 import { PlanViewer } from "./PlanViewer";
 
-// What the figures of a view cover, now that the tab names are short.
+// Totals, not current values: from when they add up.
 const SCOPE: Record<string, string> = {
-  waits: "Since the wait statistics were last reset",
-  io: "Cumulative since the server started",
-  cpu: "SQL Server process, recent samples",
-  expensiveQueries: "Totals for the plans in the cache",
+  waits: "Since last reset",
+  io: "Since server start",
 };
 
 export function ActivityMonitor({ context }: { context: Context }) {
@@ -142,13 +140,6 @@ export function ActivityMonitor({ context }: { context: Context }) {
         <PlanViewer xml={liveXml} />
       ) : (
         data.data && <DataGrid data={data.data} fill />
-      )}
-      {view === "live" && (
-        <p className="text-xs text-muted-foreground">
-          Select an executing SQL session. Profiling must be available for that
-          request. Monitoring pauses while this tool or the application is
-          hidden.
-        </p>
       )}
     </div>
   );
@@ -277,7 +268,7 @@ function ServerHealth({
             region={
               f?.batchesPerSecond !== null && f?.batchesPerSecond !== undefined
                 ? `${formatCount(f.batchesPerSecond, 1)} batch requests a second`
-                : "Batch requests a second after the next refresh"
+                : undefined
             }
           >
             Workload
@@ -344,15 +335,7 @@ function ServerHealth({
         style={{ animationDelay: "240ms" }}
       >
         <ServerCardHeader>
-          <ServerCardTitle
-            region={
-              refreshSeconds
-                ? `Last 5 minutes · a sample every ${refreshSeconds === 1 ? "second" : `${refreshSeconds} seconds`}`
-                : "Last 5 minutes · a sample on each manual refresh"
-            }
-          >
-            CPU and memory
-          </ServerCardTitle>
+          <ServerCardTitle region="Last 5 minutes">CPU and memory</ServerCardTitle>
         </ServerCardHeader>
         <LiveLine
           series={usage}
@@ -450,8 +433,7 @@ export function QueryStore({ context }: { context: Context }) {
   if (context.database && ["master", "tempdb"].includes(context.database.toLowerCase()))
     return (
       <Notice>
-        Query Store is not available in {context.database}. Choose a user
-        database in Database above.
+        Query Store is not available in {context.database}.
       </Notice>
     );
   return (
@@ -553,12 +535,12 @@ export function QueryStore({ context }: { context: Context }) {
       {query && (
         <>
           <h2 className="border-b pb-2 text-sm font-medium">
-            Runtime history · selected interval
+            Runtime history
           </h2>
           {history.error && <Notice error>{history.error}</Notice>}
           {history.data && <DataGrid data={history.data} />}
           <h2 className="border-b pb-2 text-sm font-medium">
-            Plans for query {query} · all retained runtime statistics
+            Plans for query {query} · all intervals
           </h2>
           {plans.error && <Notice error>{plans.error}</Notice>}
           {plans.data && (
@@ -803,11 +785,6 @@ export function ExtendedEvents({
         <Notice error>{data.error ?? "No events found at the server-side path."}</Notice>
       )}
       {table && <DataGrid data={table} />}
-      <p className="text-xs text-muted-foreground">
-        The ring buffer is bounded and may discard older events. Duration is
-        expressed in microseconds. Existing server sessions are never stopped
-        when this view closes.
-      </p>
     </div>
   );
 }

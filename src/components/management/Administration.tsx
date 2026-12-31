@@ -87,10 +87,6 @@ export function BackupRestore({
   if (azure)
     return (
       <div className="flex flex-col gap-3 overflow-auto">
-        <Notice>
-          Azure SQL Database uses managed backups. Restore creates a separate
-          database through Azure Resource Manager.
-        </Notice>
         <Text
           label="Source Azure SQL database resource ID"
           value={resourceId}
@@ -152,10 +148,6 @@ export function BackupRestore({
           ["verify", "Verify backup media"],
         ]}
       />
-      <Notice>
-        Paths refer to the SQL Server host or Azure Storage, and must be
-        accessible to the SQL Server service account.
-      </Notice>
       <Text
         label="Server-side backup path or Azure Blob URL"
         value={path}
@@ -229,7 +221,7 @@ export function BackupRestore({
             }}
           />
           <h2 className="border-b pb-2 text-sm font-medium">
-            Logical files · select a file to map its destination
+            Logical files · select to map
           </h2>
           <ReadTable
             context={context}
@@ -249,15 +241,11 @@ export function BackupRestore({
       {mode === "restore" && (
         <>
           <Text
-            label="Destination database (existing database replacement is off by default)"
+            label="Destination database"
             value={target}
             onChange={setTarget}
           />
-          <Notice>
-            Select backup headers in restore order: full, optional differential,
-            transaction logs. SQL Server validates LSN continuity during
-            restore; execution stops at the first invalid backup.
-          </Notice>
+          <Notice>Select backup headers in restore order: full, differential, logs.</Notice>
           {sources.map((source, index) => (
             <div key={index} className="flex items-end gap-2">
               <span className="text-xs">
@@ -319,7 +307,7 @@ export function BackupRestore({
         onApplied={() => setHistoryRevision((value) => value + 1)}
       />
       <h2 className="border-b pb-2 text-sm font-medium">
-        Backup history for {context.database}
+        Backup history
       </h2>
       {/* Read again after each backup or restore. */}
       <ReadTable key={historyRevision} context={context} resource={{ kind: "backups" }} />
@@ -683,11 +671,7 @@ export function Maintenance({
           Open flow
         </Button>
       </div>
-      <Notice>
-        Drag tasks to arrange their default execution order. Success and failure
-        targets override that order. The deployed job runs on SQL Server Agent
-        while Quervio is closed.
-      </Notice>
+      {tasks.length > 1 && <Notice>Drag tasks to reorder.</Notice>}
       <div className="grid min-h-72 grid-cols-[minmax(220px,1fr)_2fr] gap-3">
         <div className="flex flex-col gap-2 rounded-md border p-3">
           {tasks.map((item, index) => (
@@ -717,18 +701,17 @@ export function Maintenance({
               <span className="mr-2 text-muted-foreground">{index + 1}</span>
               {item.kind}
               {item.table && ` · ${item.schema}.${item.table}`}
-              <span className="block pt-1 text-xs text-muted-foreground">
-                Success →{" "}
-                {item.nextSuccess
-                  ? tasks.findIndex((t) => t.id === item.nextSuccess) + 1
-                  : index === tasks.length - 1
-                    ? "Complete"
-                    : "Next"}{" "}
-                · Failure →{" "}
-                {item.nextFailure
-                  ? tasks.findIndex((t) => t.id === item.nextFailure) + 1
-                  : "Fail job"}
-              </span>
+              {/* Only where the task leaves the order of the list. */}
+              {(item.nextSuccess || item.nextFailure) && (
+                <span className="block pt-1 text-xs text-muted-foreground">
+                  {[
+                    item.nextSuccess && `Success → ${tasks.findIndex((t) => t.id === item.nextSuccess) + 1}`,
+                    item.nextFailure && `Failure → ${tasks.findIndex((t) => t.id === item.nextFailure) + 1}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              )}
             </button>
           ))}
           <Button
@@ -858,10 +841,7 @@ export function Maintenance({
         />
       ) : (
         <>
-          <Notice>
-            SQL Server Agent is unavailable. Save the flow or open its generated
-            SQL script.
-          </Notice>
+          <Notice>SQL Server Agent is unavailable.</Notice>
           <Button
             variant="outline"
             disabled={!script}

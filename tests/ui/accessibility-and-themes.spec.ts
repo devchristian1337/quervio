@@ -122,9 +122,7 @@ test("all 15 built-in themes apply cleanly with zero horizontal overflow across 
   await expect(settings).toBeVisible();
 
   for (const theme of THEMES) {
-    const escaped = theme.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const kindLabel = theme.kind === "dark" ? "Dark" : "Light";
-    const card = settings.getByRole("button", { name: new RegExp(`^${escaped}\\s+${kindLabel}`) });
+    const card = settings.getByRole("button", { name: theme.name, exact: true });
     await card.scrollIntoViewIfNeeded();
     await card.click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme.id);

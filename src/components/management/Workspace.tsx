@@ -49,7 +49,7 @@ const TOOL_GROUPS: readonly (readonly [string, readonly ToolKind[]])[] = [
   ["Quervio", ["templates", "components"]],
 ];
 
-const LOADING_TOOL = <Notice>Loading tool…</Notice>;
+const LOADING_TOOL = <Notice busy>Loading…</Notice>;
 const Diagnostics = {
   activity: loadable(() => import("./Diagnostics").then((m) => m.ActivityMonitor), LOADING_TOOL),
   queryStore: loadable(() => import("./Diagnostics").then((m) => m.QueryStore), LOADING_TOOL),
@@ -317,21 +317,11 @@ const ToolFrame = memo(function ToolFrame({ tab, active = true }: { tab: ToolTab
     <section className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
       <header className="flex shrink-0 flex-wrap items-end gap-3">
         {/* Takes the row beside the selects, and wraps above them only below 15rem. */}
-        <div className="min-w-60 flex-1">
-          <h1 className="text-lg font-semibold wrap-anywhere">
-            {current.name
-              ? `${TOOL_NAMES[tab.kind]} · ${current.schema ?? "dbo"}.${current.name}`
-              : TOOL_NAMES[tab.kind]}
-          </h1>
-          {capabilities && (
-            <p
-              className="line-clamp-2 pt-0.5 text-sm wrap-anywhere text-muted-foreground"
-              title={`${capabilities.edition} · ${capabilities.version}`}
-            >
-              {capabilities.edition} · {capabilities.version}
-            </p>
-          )}
-        </div>
+        <h1 className="min-w-60 flex-1 text-lg font-semibold wrap-anywhere">
+          {current.name
+            ? `${TOOL_NAMES[tab.kind]} · ${current.schema ?? "dbo"}.${current.name}`
+            : TOOL_NAMES[tab.kind]}
+        </h1>
         {tab.kind !== "components" && (
           <>
             <Choice
@@ -384,7 +374,7 @@ const ToolFrame = memo(function ToolFrame({ tab, active = true }: { tab: ToolTab
           </div>
         )}
       {!local && !capabilities && !error && (
-        <Notice>Reading server capabilities…</Notice>
+        <Notice busy>Loading…</Notice>
       )}
     </section>
   );
@@ -448,29 +438,24 @@ function Components() {
             {dependency.available ? "Available" : "Missing"}
             {dependency.path ? ` · ${dependency.path}` : ""}
           </p>
-          <p className="py-2 text-xs text-muted-foreground">
-            {dependency.help}
-          </p>
+          {!dependency.available && (
+            <p className="pt-1 text-xs text-muted-foreground">{dependency.help}</p>
+          )}
           <Button
             variant="outline"
+            className="mt-2"
             onClick={() => void select(index === 0 ? "bridge" : "language")}
           >
             Select executable
           </Button>
         </div>
       ))}
-      <Notice>
-        Column encryption migration also requires the official Microsoft
-        SqlServer PowerShell module, version 22 or later. Component executables
-        run locally under your operating system account.
-      </Notice>
-      {isLinux && <Notice>Always Encrypted key creation, key rotation and column migration use the Windows certificate store and require Windows.</Notice>}
       <Button
         className="self-start"
         variant="outline"
         onClick={refresh}
       >
-        Refresh components
+        Refresh
       </Button>
     </div>
   );

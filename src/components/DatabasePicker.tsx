@@ -120,9 +120,9 @@ export function DatabasePicker({ connection, password, canLoad, onChange }: Prop
       </Combobox.Control>
       <Combobox.Positioner className="z-50">
         <Combobox.Content className="w-full min-w-56 overflow-hidden rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md outline-none">
-          {!canLoad && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">Enter server and login details to load databases. You can also type a name.</p>}
+          {!canLoad && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">Enter the server and login first</p>}
           {current?.status === "loading" && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">Loading databases…</p>}
-          {current?.status === "failed" && <p role="status" className="px-2 py-2 text-xs text-destructive">Could not load databases. You can type a name or retry.<span className="mt-1 line-clamp-3 block break-words text-muted-foreground select-text">{current.error}</span></p>}
+          {current?.status === "failed" && <p role="status" className="px-2 py-2 text-xs text-destructive">Could not load databases<span className="mt-1 line-clamp-3 block break-words text-muted-foreground select-text">{current.error}</span></p>}
           <Combobox.List ref={fadeList} className="max-h-52 overflow-y-auto">
             {collection.items.map(name => (
               <Combobox.Item key={name} item={name} className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground">
@@ -131,7 +131,7 @@ export function DatabasePicker({ connection, password, canLoad, onChange }: Prop
               </Combobox.Item>
             ))}
           </Combobox.List>
-          {current?.status === "ready" && collection.items.length === 0 && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">No matching databases. You can type a name.</p>}
+          {current?.status === "ready" && collection.items.length === 0 && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">No matching databases</p>}
           {canLoad && current?.status !== "loading" && (
             <button type="button" className="mt-1 flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground" onClick={() => void load(true)}>
               <RefreshCw className="size-3.5" /> {current?.status === "failed" ? "Retry" : "Refresh databases"}

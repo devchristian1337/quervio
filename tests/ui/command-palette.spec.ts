@@ -44,7 +44,7 @@ test("clears a search from the keyboard and hands focus to Settings after select
   const dialog = page.getByRole("dialog", { name: "Search commands", exact: true });
   const search = dialog.getByRole("combobox");
   await search.fill("zz-no-such-command");
-  await expect(dialog).toContainText("No matching commands, tabs or connections.");
+  await expect(dialog).toContainText("No matches");
   await search.fill("settings");
   const clear = dialog.getByRole("button", { name: "Clear command search", exact: true });
   await clear.focus();
@@ -94,7 +94,7 @@ test("does not execute SQL behind the palette and restores editor focus on Escap
 test("opens a query on a searched saved connection and returns to an existing query tab", async ({ page }) => {
   let dialog = await openPalette(page);
   await dialog.getByRole("combobox").fill("Mock server");
-  await dialog.getByRole("option", { name: "Mock server Default database", exact: true }).click();
+  await dialog.getByRole("option", { name: "Mock server", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("tab", { name: /Query 1/ })).toBeVisible();
   await page.locator(".monaco-editor").click({ position: { x: 80, y: 12 } });

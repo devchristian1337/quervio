@@ -90,13 +90,10 @@ export function Templates({ context }: { context: Context }) {
                 onClick={() => setSelected({ ...t })}
               >
                 {t.name}
-                <span className="block text-xs text-muted-foreground">
-                  {t.category} · {t.snippet ? "Snippet" : "Template"}
-                </span>
               </button>
             ))}
         </div>
-        {selected ? (
+        {selected && (
           <div className="flex min-h-0 flex-col gap-3 overflow-auto">
             <Text
               label="Name"
@@ -120,7 +117,7 @@ export function Templates({ context }: { context: Context }) {
               className={cn(textareaClass, "min-h-52 flex-1")}
             />
             <Check
-              label="Show in editor completion · Monaco placeholders are supported"
+              label="Show in editor completion"
               checked={selected.snippet}
               onChange={(snippet) => patch({ snippet })}
             />
@@ -166,8 +163,6 @@ export function Templates({ context }: { context: Context }) {
               </Button>
             </div>
           </div>
-        ) : (
-          <Notice>Select a template to edit or insert it.</Notice>
         )}
       </div>
     </div>
