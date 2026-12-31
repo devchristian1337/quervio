@@ -4,6 +4,7 @@ import path from "node:path";
 import { browser, $ } from "@wdio/globals";
 import {
   TEST_DATA_DIR,
+  clickInDialog,
   dismissTourIfOpen,
   getSqlFixture,
   invokeTauri,
@@ -12,6 +13,7 @@ import {
   setReactInputValue,
   typeInMonaco,
   waitForAppReady,
+  waitForGone,
 } from "./helpers/tauri.ts";
 
 const sqlFixture = getSqlFixture();
@@ -92,6 +94,8 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
     const testOption = await $('[role="option"]*=Test');
     await testOption.waitForDisplayed({ timeout: 5000 });
     await testOption.click();
+    // Until the list has closed, the rest of the dialog takes no clicks.
+    await waitForGone('[data-slot="select-content"]', "The Environment list did not close");
 
     const testBtn = await $("button=Test connection");
     await testBtn.click();
@@ -103,10 +107,7 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
 
     const saveBtn = await $("button=Save and connect");
     await saveBtn.click();
-    await browser.waitUntil(async () => !(await (await $('[role="dialog"]')).isExisting()), {
-      timeout: 10000,
-      timeoutMsg: "ConnectDialog did not close after Save and connect",
-    });
+    await waitForGone('[role="dialog"]', "ConnectDialog did not close after Save and connect");
 
     const list = await invokeTauri<Array<{ id: string; name: string }>>("list_connections");
     const saved = list.find((c) => c.name === "Docker SQL Test");
@@ -245,7 +246,7 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
       (
         tabId: string,
         execOptions: typeof DEFAULT_EXEC_OPTIONS,
-        done: (res: { value?: string; error?: string }) => void,
+        done: (res: { value?: string; failure?: string }) => void,
       ) => {
         const internals = (
           window as unknown as {
@@ -274,13 +275,13 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
           })
           .catch((error) => {
             window.clearTimeout(timer);
-            done({ error: String(error) });
+            done({ failure: String(error) });
           });
       },
       cancelTab,
       DEFAULT_EXEC_OPTIONS,
-    )) as { value?: string; error?: string };
-    assert.equal(cancelOutcome.error, undefined, cancelOutcome.error ?? "query_execute/cancel error");
+    )) as { value?: string; failure?: string };
+    assert.equal(cancelOutcome.failure, undefined, cancelOutcome.failure ?? "query_execute/cancel error");
     assert.equal(cancelOutcome.value, "cancelled", "Cancelled WAITFOR DELAY must resolve as cancelled");
 
     // Same session must still work and keep the exact same @@SPID
@@ -403,18 +404,12 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
     const closeTabBtn = await $('[role="tab"][aria-selected="true"] + button[aria-label="Close"]');
     await closeTabBtn.click();
 
-    const unsavedDialog = await $('[role="dialog"]');
-    await unsavedDialog.waitForDisplayed({ timeout: 10000 });
-    const dontSaveBtn = await unsavedDialog.$("button=Don't save");
-    await dontSaveBtn.waitForDisplayed({ timeout: 10000 });
-    await dontSaveBtn.click();
+    await clickInDialog("Save changes", "Don't save");
 
-    const txDialog = await $('[role="dialog"]');
-    const rollbackBtn = await txDialog.$("button=Roll back");
-    await rollbackBtn.waitForDisplayed({ timeout: 10000 });
+    await (await $("h2*=Open transactions")).waitForDisplayed({ timeout: 10000 });
     await saveDesktopScreenshot("desktop-sql-05-open-transactions-dialog");
-    await rollbackBtn.click();
-    await browser.waitUntil(async () => !(await (await $('[role="dialog"]')).isExisting()), { timeout: 10000 });
+    await clickInDialog("Open transactions", "Roll back");
+    await waitForGone('[role="dialog"]', "Open transactions dialog did not close after Roll back");
 
     // Verify Id=99 was truly rolled back in SQL Server
     const verifyTab = `e2e-verify-rb-${Date.now()}`;
@@ -477,9 +472,8 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
     await saveDesktopScreenshot("desktop-sql-06-destructive-guard");
 
     // Cancel first -> rows must remain intact
-    const prodDialog = await $('[role="dialog"]');
-    await (await prodDialog.$("button=Cancel")).click();
-    await browser.waitUntil(async () => !(await (await $('[role="dialog"]')).isExisting()), { timeout: 5000 });
+    await clickInDialog("Destructive statements on Production", "Cancel");
+    await waitForGone('[role="dialog"]', "Destructive statements dialog did not close on Cancel", 5000);
 
     const checkTab = `e2e-check-prod-${Date.now()}`;
     await invokeTauri("query_open", { tabId: checkTab, connectionId: testConnId, database: testDbName });
@@ -498,10 +492,7 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
 
     // Execute again and click Run anyway -> rows deleted
     await $("button=Execute").click();
-    const prodDialog2 = await $('[role="dialog"]');
-    const runAnywayBtn = await prodDialog2.$("button=Run anyway");
-    await runAnywayBtn.waitForDisplayed({ timeout: 10000 });
-    await runAnywayBtn.click();
+    await clickInDialog("Destructive statements on Production", "Run anyway");
 
     await browser.waitUntil(
       async () => (await browser.execute(() => document.body.innerText)).includes("Query executed successfully."),

@@ -1,3 +1,19 @@
 # pnpm settings: pnpm 11 and later no longer read the "pnpm" field of package.json.
 overrides:
   dompurify: ^3.4.17
+
+# Their install scripts are not needed: esbuild runs without, and the drivers
+# are not used. pnpm before 10.26 reads the list, later versions the map.
+ignoredBuiltDependencies:
+  - edgedriver
+  - esbuild
+  - geckodriver
+allowBuilds:
+  edgedriver: false
+  esbuild: false
+  geckodriver: false
+
+# Starts tauri-driver.exe without a shell (Node's DEP0190). Drop the patch once a
+# release of the package does.
+patchedDependencies:
+  '@wdio/native-core@1.3.1': patches/@wdio__native-core@1.3.1.patch

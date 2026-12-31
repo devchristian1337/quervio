@@ -45,13 +45,16 @@ export async function waitForAppReady(timeout = 30000): Promise<void> {
   );
 }
 
+// The scripts below answer { failure }, never { error }: WebdriverIO takes a result
+// with an "error" for a failure of the driver, and sends the command again twice.
+
 /**
  * Invokes a real Rust Tauri command through window.__TAURI_INTERNALS__.invoke
  * (uses the standard external tauri-driver bridge, requiring zero test-only plugins).
  */
 export async function invokeTauri<T = unknown>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   const response = (await browser.executeAsync(
-    (cmd: string, payload: Record<string, unknown>, done: (res: { value?: T; error?: string }) => void) => {
+    (cmd: string, payload: Record<string, unknown>, done: (res: { value?: T; failure?: string }) => void) => {
       const internals = (
         window as unknown as {
           __TAURI_INTERNALS__: { invoke: (c: string, a: Record<string, unknown>) => Promise<T> };
@@ -60,14 +63,14 @@ export async function invokeTauri<T = unknown>(command: string, args: Record<str
       internals
         .invoke(cmd, payload)
         .then((value) => done({ value }))
-        .catch((error) => done({ error: typeof error === "string" ? error : String(error) }));
+        .catch((error) => done({ failure: typeof error === "string" ? error : String(error) }));
     },
     command,
     args,
-  )) as { value?: T; error?: string };
+  )) as { value?: T; failure?: string };
 
-  if (response.error !== undefined) {
-    throw new Error(`Tauri command "${command}" failed: ${response.error}`);
+  if (response.failure !== undefined) {
+    throw new Error(`Tauri command "${command}" failed: ${response.failure}`);
   }
   return response.value as T;
 }
@@ -83,7 +86,7 @@ export async function invokeTauriWithChannel<T = unknown>(
     (
       cmd: string,
       payload: Record<string, unknown>,
-      done: (res: { value?: T; events?: unknown[]; error?: string }) => void,
+      done: (res: { value?: T; events?: unknown[]; failure?: string }) => void,
     ) => {
       const internals = (
         window as unknown as {
@@ -100,16 +103,39 @@ export async function invokeTauriWithChannel<T = unknown>(
       internals
         .invoke(cmd, { ...payload, onEvent: `__CHANNEL__:${cbId}` })
         .then((value) => done({ value, events }))
-        .catch((error) => done({ error: typeof error === "string" ? error : String(error), events }));
+        .catch((error) => done({ failure: typeof error === "string" ? error : String(error), events }));
     },
     command,
     args,
-  )) as { value?: T; events?: unknown[]; error?: string };
+  )) as { value?: T; events?: unknown[]; failure?: string };
 
-  if (response.error !== undefined) {
-    throw new Error(`Tauri channel command "${command}" failed: ${response.error}`);
+  if (response.failure !== undefined) {
+    throw new Error(`Tauri channel command "${command}" failed: ${response.failure}`);
   }
   return { result: response.value as T, events: response.events ?? [] };
+}
+
+/**
+ * Waits until nothing matches the selector. Asked in the page in one step: an
+ * element found by the driver can go before its next command about it.
+ */
+export async function waitForGone(selector: string, timeoutMsg: string, timeout = 10000): Promise<void> {
+  await browser.waitUntil(
+    async () => browser.execute((sel: string) => document.querySelector(sel) === null, selector),
+    { timeout, timeoutMsg },
+  );
+}
+
+/**
+ * Clicks a button of the open dialog with this title. By title, as the dialog
+ * before it stays in the page while it closes.
+ */
+export async function clickInDialog(title: string, button: string): Promise<void> {
+  const target = await browser.$(
+    `//*[@role="dialog"][.//h2[contains(., "${title}")]]//button[normalize-space()="${button}"]`,
+  );
+  await target.waitForDisplayed({ timeout: 10000 });
+  await target.click();
 }
 
 /**
@@ -144,10 +170,7 @@ export async function dismissTourIfOpen(): Promise<boolean> {
     if (await closeBtn.isDisplayed()) {
       await waitForTourCardToSettle();
       await closeBtn.click();
-      await browser.waitUntil(async () => !(await (await browser.$("[data-product-tour]")).isExisting()), {
-        timeout: 10000,
-        timeoutMsg: "First launch tour did not close",
-      });
+      await waitForGone("[data-product-tour]", "First launch tour did not close");
       return true;
     }
   }

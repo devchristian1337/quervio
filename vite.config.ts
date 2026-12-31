@@ -26,6 +26,9 @@ export default defineConfig(() => ({
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
+  // Monaco is one lazy chunk of 4 MB, read from the app and not from a network:
+  // splitting it would save nothing. A chunk beyond it still warns.
+  build: { chunkSizeWarningLimit: 4200 },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     port: 1420,

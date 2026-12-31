@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Checkout creates each repository with git init, which otherwise advises on the name.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   build:
     timeout-minutes: 90
@@ -59,13 +65,12 @@ jobs:
       - name: Linux build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libdbus-1-dev libkrb5-dev libicu-dev libsecret-1-0 libodbc2 gnome-keyring dbus-x11 xvfb xauth webkit2gtk-driver squashfs-tools flatpak flatpak-builder
+          sudo apt-get install -y build-essential curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libdbus-1-dev libkrb5-dev libicu-dev libsecret-1-0 libodbc2 gnome-keyring dbus-x11 xvfb xauth webkit2gtk-driver squashfs-tools flatpak flatpak-builder
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: '10.22.0'
+      - name: Install pnpm
+        run: npm install --global --no-audit --no-fund --no-update-notifier pnpm@10.22.0
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
@@ -130,6 +135,9 @@ jobs:
           pattern: Quervio-linux-release-*
           path: linux-assets
           merge-multiple: true
+        env:
+          # Inside the action, which still calls Buffer(): nothing to correct here.
+          NODE_OPTIONS: --disable-warning=DEP0005
       - name: Upload verified Linux packages to the draft release
         env:
           GH_TOKEN: ${{ github.token }}

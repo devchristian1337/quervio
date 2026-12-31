@@ -21,7 +21,10 @@ if [[ "${QUERVIO_LINUX_E2E_SESSION:-}" != 1 ]]; then
   trap cleanup EXIT
   export GNOME_KEYRING_CONTROL="$keyring_root/keyring-control"
   export XDG_RUNTIME_DIR="$keyring_root/runtime"
-  mkdir -p "$GNOME_KEYRING_CONTROL" "$XDG_RUNTIME_DIR"
+  # The session bus starts before the display, so no portal with a window can
+  # run: with none listed, the desktop portal does not try each of them.
+  export XDG_DESKTOP_PORTAL_DIR="$keyring_root/no-portals"
+  mkdir -p "$GNOME_KEYRING_CONTROL" "$XDG_RUNTIME_DIR" "$XDG_DESKTOP_PORTAL_DIR"
   dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
     env QUERVIO_LINUX_E2E_SESSION=1 bash "$0" "$@"
   exit $?

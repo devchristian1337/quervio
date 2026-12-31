@@ -9,6 +9,7 @@ import {
   invokeTauriWithChannel,
   saveDesktopScreenshot,
   waitForAppReady,
+  waitForGone,
   waitForTourCardToSettle,
 } from "./helpers/tauri.ts";
 
@@ -188,10 +189,7 @@ describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Wind
 
     // Close settings dialog via Escape
     await browser.keys("Escape");
-    await browser.waitUntil(async () => !(await (await $('[role="dialog"]')).isExisting()), {
-      timeout: 5000,
-      timeoutMsg: "Settings dialog did not close on Escape",
-    });
+    await waitForGone('[role="dialog"]', "Settings dialog did not close on Escape", 5000);
 
     // Wait for settings.json to be written to isolated profile dir
     await browser.waitUntil(
@@ -213,7 +211,8 @@ describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Wind
       async () => (await browser.execute(() => document.documentElement.dataset.theme)) === "dracula",
       { timeout: 10000, timeoutMsg: "Persisted dracula theme did not restore after reload" },
     );
-    assert.equal(await (await $("[data-product-tour]")).isExisting(), false, "Tour must stay closed after reload");
+    const tourOpen = await browser.execute(() => document.querySelector("[data-product-tour]") !== null);
+    assert.equal(tourOpen, false, "Tour must stay closed after reload");
   });
 
   it("persists Query Tab recovery snapshots (tabs.json) and handles window resizing cleanly", async () => {
