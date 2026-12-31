@@ -210,6 +210,80 @@ export async function setReactInputValue(selector: string, value: string): Promi
   );
 }
 
+/** What the page saw of a paste, for the message of a failed one. */
+type PasteLog = { events: string[]; stop: () => void };
+type PasteWindow = Window & { __quervioPaste?: PasteLog };
+
+/**
+ * Records, in the page, the keys, focus changes and paste events from here on. It only
+ * listens: nothing is prevented or focused, so a paste that fails still fails.
+ */
+export function recordPaste(): void {
+  const w = window as PasteWindow;
+  w.__quervioPaste?.stop();
+  const describe = (node: EventTarget | null) =>
+    node instanceof Element
+      ? `${node.tagName.toLowerCase()}${node.classList.length ? `.${[...node.classList].slice(0, 2).join(".")}` : ""}`
+      : String(node && node.constructor.name);
+  const start = performance.now();
+  const events: string[] = [];
+  const add = (text: string) => {
+    if (events.length < 60) events.push(`${Math.round(performance.now() - start)}ms ${text}`);
+  };
+  const listener = (event: Event) => {
+    if (event instanceof KeyboardEvent) {
+      add(`${event.type} ${event.ctrlKey ? "Ctrl+" : ""}${event.key} on ${describe(event.target)}`);
+    } else if (event instanceof ClipboardEvent) {
+      const data = event.clipboardData;
+      add(`paste on ${describe(event.target)}, types [${data ? [...data.types].join(", ") : "no data"}], ${data?.getData("text/plain").length ?? 0} characters`);
+    } else {
+      add(`${event.type} ${describe(event.target)}`);
+    }
+  };
+  const types = ["keydown", "paste", "focusin", "focusout", "blur", "focus"];
+  // Capturing on the window: before Monaco, which stops some of them.
+  for (const type of types) window.addEventListener(type, listener, true);
+  w.__quervioPaste = {
+    events,
+    stop: () => {
+      for (const type of types) window.removeEventListener(type, listener, true);
+      delete w.__quervioPaste;
+    },
+  };
+}
+
+/** The recording so far, and where the focus and the editor are now. */
+export function pasteState() {
+  const active = document.activeElement;
+  const editor = document.querySelector(".monaco-editor");
+  return {
+    windowFocused: document.hasFocus(),
+    visibility: document.visibilityState,
+    activeElement: active ? `${active.tagName.toLowerCase()}.${[...active.classList].join(".")}` : "none",
+    focusInEditor: Boolean(editor && active && editor.contains(active)),
+    editors: document.querySelectorAll(".monaco-editor").length,
+    dialogs: document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]').length,
+    events: (window as PasteWindow).__quervioPaste?.events ?? [],
+  };
+}
+
+/**
+ * Why a paste left the editor empty, for the job's log. The parts tell the causes apart:
+ * no Ctrl+V: the driver's keys did not reach the page; Ctrl+V outside the editor: focus;
+ * no paste event, or one without text: the clipboard or WebKitGTK; a paste event with
+ * the text on the editor: the app.
+ */
+async function describeFailedPaste(expected: string): Promise<string> {
+  const failed = (error: unknown) => `not read: ${error instanceof Error ? error.message : String(error)}`;
+  const page = await browser.execute(pasteState).catch(failed);
+  // The length alone: enough to tell, and a clipboard is not for a log.
+  const clipboard = await invokeTauri<string>("plugin:clipboard-manager|read_text").then(
+    (text) => (text === expected ? `the expected ${expected.length} characters` : `${text.length} other characters, ${expected.length} expected`),
+    failed,
+  );
+  return `clipboard: ${clipboard}\npage: ${JSON.stringify(page, null, 2)}`;
+}
+
 /**
  * Replaces the active Monaco editor's text via real OS clipboard paste (Ctrl+A, Ctrl+V),
  * which works reliably in production Vite bundles without exposing window.monaco globals.
@@ -218,17 +292,23 @@ export async function typeInMonaco(sql: string): Promise<void> {
   const editor = await browser.$(".monaco-editor");
   await editor.waitForDisplayed({ timeout: 15000 });
   await invokeTauri("plugin:clipboard-manager|write_text", { text: sql });
+  await browser.execute(recordPaste);
   await editor.click();
   await browser.pause(100);
   await browser.keys(["Control", "a"]);
   await browser.pause(50);
   await browser.keys(["Control", "v"]);
-  await browser.waitUntil(
-    async () =>
-      browser.execute(() => {
-        const text = document.querySelector(".monaco-editor .view-lines")?.textContent ?? "";
-        return text.trim().length > 0;
-      }),
-    { timeout: 10000, timeoutMsg: "Monaco editor did not receive pasted SQL text" },
-  );
+  try {
+    await browser.waitUntil(
+      async () =>
+        browser.execute(() => {
+          const text = document.querySelector(".monaco-editor .view-lines")?.textContent ?? "";
+          return text.trim().length > 0;
+        }),
+      { timeout: 10000 },
+    );
+  } catch (error) {
+    throw new Error(`Monaco editor did not receive pasted SQL text\n${await describeFailedPaste(sql)}`, { cause: error });
+  }
+  await browser.execute(() => (window as PasteWindow).__quervioPaste?.stop());
 }
