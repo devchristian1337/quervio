@@ -1,0 +1,30 @@
+name: Site
+
+# The changelog of quervio.vercel.app is written as the site is built: a new
+# release shows there only after another build, which this asks Vercel for.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rebuild the site
+        env:
+          # Anyone with this URL can start a build: it stays out of the log.
+          DEPLOY_HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DEPLOY_HOOK" ]]; then
+            echo "::error::Save the Vercel deploy hook of quervio-site as the secret SITE_DEPLOY_HOOK."
+            exit 1
+          fi
+          # From standard input, not as an argument. --retry covers a passing failure of Vercel.
+          printf 'url = "%s"\n' "$DEPLOY_HOOK" |
+            curl --config - --request POST --fail --silent --show-error --output /dev/null --retry 3 --max-time 30
+          echo "Vercel is building the site: https://quervio.vercel.app/changelog"
