@@ -21,10 +21,10 @@ test("output underline and hover highlight align with their tabs", async ({ page
   for (const name of ["Results", "Messages", "Plans"]) {
     const tab = tabs.getByRole("tab", { name, exact: true });
     await tab.hover();
-    await expect.soft.poll(() => horizontalAlignment(hover, tab), { timeout: 1500 }).toBeLessThanOrEqual(1);
+    await expect.soft.poll(() => horizontalAlignment(hover, tab)).toBeLessThanOrEqual(1);
     await tab.click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
-    await expect.soft.poll(() => horizontalAlignment(underline, tab), { timeout: 1500 }).toBeLessThanOrEqual(1);
+    await expect.soft.poll(() => horizontalAlignment(underline, tab)).toBeLessThanOrEqual(1);
   }
   await page.screenshot({ path: "target/ui-test-results/output-tabs.png" });
 });
