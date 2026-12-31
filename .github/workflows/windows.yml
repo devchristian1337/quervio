@@ -1,0 +1,100 @@
+name: Windows packages
+
+# The Velopack installer, packages and feed of scripts/pack-velopack.ps1, for a
+# release prepared without a Windows PC. A pull request that changes how they
+# are made only builds and tries them.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Draft release tag to build and upload (empty: only build and try)'
+        required: false
+        default: ''
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/windows.yml
+      - scripts/build-microsoft.ps1
+      - scripts/pack-velopack.ps1
+      - scripts/test-windows-installer.ps1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-packages-${{ inputs.release_tag || github.ref }}
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          persist-credentials: false
+      - name: Validate the draft release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cne "v$version") { throw "The tag $env:RELEASE_TAG holds version $version." }
+          $draft = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft
+          if ($draft -ne 'true') { throw "$env:RELEASE_TAG is not a draft release." }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: '10.22.0'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Windows script shell
+        run: '"npm_config_script_shell=$((Get-Command pwsh -ErrorAction Stop).Source)" >> $env:GITHUB_ENV'
+      - name: Rust toolchain
+        run: rustup update stable --no-self-update
+      # Compiled dependencies only: Quervio's own crates are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Microsoft bridge
+        run: |
+          ./scripts/build-microsoft.ps1
+          ./src-tauri/resources/microsoft/Quervio.MicrosoftBridge.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Microsoft bridge self-test failed.' }
+      - name: Pack
+        if: inputs.release_tag == ''
+        run: ./scripts/pack-velopack.ps1
+      - name: Pack and upload to the draft release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft,body,assets | ConvertFrom-Json
+          if (-not $release.isDraft) { throw "$env:RELEASE_TAG is not a draft release." }
+          # A second run replaces the files of the first, never the Linux ones.
+          foreach ($name in @($release.assets.name) -match '^(Quervio\.App-|RELEASES$|releases\.win\.json$)') {
+            gh release delete-asset $env:RELEASE_TAG $name --repo $env:GITHUB_REPOSITORY --yes
+            if ($LASTEXITCODE -ne 0) { throw "Could not replace $name." }
+          }
+          # Out of the environment, so no tool of the build inherits it.
+          $token = $env:GH_TOKEN
+          Remove-Item Env:GH_TOKEN
+          ./scripts/pack-velopack.ps1 -Publish -Draft -Token $token -ReleaseNotes $release.body
+      - name: Install and start the packed application
+        run: ./scripts/test-windows-installer.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.release_tag == ''
+        with:
+          name: Quervio-windows-x64
+          compression-level: 0
+          path: target/velopack/releases/
+          if-no-files-found: error

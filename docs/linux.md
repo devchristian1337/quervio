@@ -167,7 +167,9 @@ Prima di pubblicare la bozza, Checks deve quindi essere verde sul commit del tag
 
 Per Windows `scripts/pack-velopack.ps1 -Publish -Draft` prepara Velopack,
 scarica la versione precedente per il delta e aggiunge i file alla stessa
-bozza senza esporre una release incompleta. Dopo aver verificato entrambe le
+bozza senza esporre una release incompleta. Senza un PC Windows lo esegue il
+workflow **Windows packages**, con lo stesso `release_tag`; se l'esito è rosso
+non pubblicare la bozza, anche se contiene già i file. Dopo aver verificato entrambe le
 architetture Linux, gli asset Windows e il commit del tag, pubblicare la bozza
 come release stabile più recente. Il workflow Linux rifiuta l'upload su una
 release già pubblicata. Non pubblicare future release con i soli asset Windows.

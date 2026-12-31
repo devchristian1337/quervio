@@ -11,4 +11,5 @@ Quervio si installa con il `Setup.exe` di Velopack e si aggiorna da solo dalle G
 - Chi ha già Quervio installato con NSIS deve disinstallarlo da Impostazioni di Windows; i dati in `%APPDATA%\com.quervio.app` restano e la nuova installazione li ritrova.
 - Il bridge Microsoft e SQL Tools Service girano dalla cartella di installazione: prima di applicare un aggiornamento l'app li termina, altrimenti i file sarebbero bloccati.
 - `vpk` è fissato in `dotnet-tools.json` alla stessa versione del crate `velopack` (1.2.161): vanno aggiornati insieme.
+- Lo script gira su un PC Windows o nel workflow **Windows packages** (`.github/workflows/windows.yml`). Il workflow installa il `Setup.exe` appena creato e avvia l'app con `scripts/test-windows-installer.ps1`; non prova l'aggiornamento da una versione precedente.
 - La configurazione NSIS in `tauri.conf.json` resta: `pnpm tauri build` produce ancora quell'installer, che però non si aggiorna da solo.
