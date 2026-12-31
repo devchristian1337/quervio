@@ -1,0 +1,63 @@
+name: Prepare release
+
+# For the version on main: its annotated tag, the draft release with the notes
+# in docs/releases, and the two workflows that build its packages. Publishing
+# the draft stays a manual step. A second run keeps the tag and the draft and
+# only builds the packages again.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag and draft release
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version package.json)
+          tag="v$version"
+          notes="docs/releases/$tag.md"
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Unexpected version $version."
+          [[ -s "$notes" ]] || fail "Write the release notes in $notes first."
+
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          [[ "$draft" != false ]] || fail "$tag is already published."
+          # An annotated tag also lists the commit it points to, as ^{}.
+          tagged=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+          if [[ -z "$tagged" ]]; then
+            object=$(gh api "repos/$GH_REPO/git/tags" -f tag="$tag" -f message="Quervio $version" \
+              -f object="$GITHUB_SHA" -f type=commit \
+              -f 'tagger[name]=devchristian1337' \
+              -f 'tagger[email]=145341782+devchristian1337@users.noreply.github.com' \
+              -f "tagger[date]=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --jq .sha)
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$object" --silent
+          elif [[ "$tagged" != "$GITHUB_SHA" ]]; then
+            fail "$tag already points to $tagged, not to $GITHUB_SHA."
+          fi
+          if [[ -z "$draft" ]]; then
+            gh release create "$tag" --draft --verify-tag --title "Quervio $version" --notes-file "$notes"
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+      - name: Start the package builds
+        run: |
+          gh workflow run linux.yml --ref main -f release_tag="$RELEASE_TAG"
+          gh workflow run windows.yml --ref main -f release_tag="$RELEASE_TAG"
+          echo "$RELEASE_TAG is a draft at https://github.com/$GH_REPO/releases. Publish it once Checks, Linux packages and Windows packages are green." >> "$GITHUB_STEP_SUMMARY"

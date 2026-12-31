@@ -155,7 +155,9 @@ Windows e Linux condividono versione, commit e release GitHub. Preparare il
 commit con le quattro versioni allineate come descritto in `AGENTS.md`, fare
 push, creare e pubblicare il tag annotato `v<versione>` su quel commit e poi una
 release in bozza su quel tag: una bozza non crea il tag, e il workflow ne fa il
-checkout. Avviare il workflow
+checkout. Le note stanno in `docs/releases/v<versione>.md`. Il workflow manuale
+**Prepare release** fa tutto questo dal commit di `main` e avvia i due workflow
+dei pacchetti; non pubblica la bozza. Altrimenti avviare il workflow
 **Linux packages** indicando quel tag in `release_tag`: costruisce e prova
 AppImage e Flatpak per x64 e ARM64 e carica tutti e quattro i formati per
 ciascuna architettura, con checksum separati. I nomi pubblici sono preparati da
