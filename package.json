@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "test": "vitest run",
     "test:ui": "playwright test",
+    "media": "playwright test --config playwright.media.config.ts",
     "test:e2e:desktop": "node scripts/run-desktop-e2e.mjs",
     "test:e2e:desktop:sql": "node scripts/run-desktop-e2e.mjs --with-sql"
   },

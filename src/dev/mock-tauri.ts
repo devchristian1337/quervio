@@ -5,6 +5,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CatalogItem, SavedConnection, SsmsConnection } from "@/lib/api";
 import type { ExecutionEvent } from "@/lib/execution";
 import { CONNECTION_FIXTURES, fixtureFromUrl, mountFixtureSwitch } from "@/dev/connection-fixtures";
+import { showcase } from "@/dev/showcase-mock";
 import { findMockCell, override, ssmsList, UNHANDLED } from "@/dev/worst-mock";
 
 const connection: SavedConnection = {
@@ -40,7 +41,7 @@ const demo: SavedConnection[] = [
 // reloads, since tabs and settings are read once at start.
 const mode = fixtureFromUrl();
 const saved = mode === "demo" ? demo : CONNECTION_FIXTURES[mode];
-const ssmsKnown = mode === "demo" ? ssms : (ssmsList(mode) as SsmsConnection[]);
+const ssmsKnown = mode === "demo" || mode === "showcase" ? ssms : (ssmsList(mode) as SsmsConnection[]);
 mountFixtureSwitch(() => location.reload());
 const savedGroups = new Set<string>();
 
@@ -106,7 +107,7 @@ function encodeWindow(start: number, count: number): ArrayBuffer {
 mockIPC(async (cmd, args) => {
   const a = args as Record<string, unknown>;
   if (mode !== "demo") {
-    const result = override(mode, cmd, a);
+    const result = await (mode === "showcase" ? showcase(cmd, a) : override(mode, cmd, a));
     if (result !== UNHANDLED) return result;
   }
   switch (cmd) {

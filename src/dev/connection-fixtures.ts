@@ -3,6 +3,7 @@
 // Every value is one a support desk's SSMS really holds; nothing limits the
 // length of a name, server, login or group, here or in quervio-core.
 import type { SavedConnection } from "@/lib/api";
+import { SHOWCASE_CONNECTIONS } from "@/dev/showcase-mock";
 
 const base: Omit<SavedConnection, "id" | "name" | "server"> = {
   group: null,
@@ -96,7 +97,7 @@ const huge: SavedConnection[] = Array.from({ length: 1284 }, (_, i) => {
   });
 });
 
-export const CONNECTION_FIXTURES = { worst, empty: [] as SavedConnection[], one, huge } as const;
+export const CONNECTION_FIXTURES = { worst, empty: [] as SavedConnection[], one, huge, showcase: SHOWCASE_CONNECTIONS } as const;
 export type FixtureName = "demo" | keyof typeof CONNECTION_FIXTURES;
 
 const SEGMENTS: [FixtureName, string][] = [
@@ -109,6 +110,8 @@ const SEGMENTS: [FixtureName, string][] = [
 
 export function fixtureFromUrl(): FixtureName {
   const name = new URLSearchParams(location.search).get("data");
+  // The README media's data: not in the switch, which would show in the pictures.
+  if (name === "showcase") return name;
   return SEGMENTS.some(([id]) => id === name) ? (name as FixtureName) : "demo";
 }
 
@@ -117,7 +120,7 @@ export function fixtureFromUrl(): FixtureName {
  * Only with ?data= in the URL, so it never covers what the UI tests click.
  */
 export function mountFixtureSwitch(onChange: (name: FixtureName) => void) {
-  if (!new URLSearchParams(location.search).has("data")) return;
+  if (!new URLSearchParams(location.search).has("data") || fixtureFromUrl() === "showcase") return;
   const bar = document.createElement("div");
   bar.setAttribute("role", "radiogroup");
   bar.setAttribute("aria-label", "Mock data");

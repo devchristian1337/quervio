@@ -8,7 +8,7 @@ import type { FixtureName } from "@/dev/connection-fixtures";
 /** Returned when the mode leaves a command to the demo mock. */
 export const UNHANDLED = Symbol("unhandled");
 
-type Mode = Exclude<FixtureName, "demo">;
+type Mode = Exclude<FixtureName, "demo" | "showcase">;
 type Args = Record<string, unknown>;
 
 /** A name exactly sysname long, from a realistic stem. */
@@ -259,17 +259,22 @@ export async function findMockCell(
 }
 
 /** The window as Rust encodes it; previews are cut by character, as Rust does. */
-function encodeWorst(set: number, start: number, count: number): ArrayBuffer {
+export function encodeCells(
+  total: number,
+  columns: number,
+  start: number,
+  count: number,
+  cell: (row: number, column: number) => string | null,
+): ArrayBuffer {
   const encoder = new TextEncoder();
-  const columns = setColumns(set).length;
-  const rows = Math.max(0, Math.min(count, setRows(set) - start));
+  const rows = Math.max(0, Math.min(count, total - start));
   const parts: number[] = [];
   const u32 = (n: number) => parts.push(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255);
   u32(rows);
   u32(columns);
   for (let r = start; r < start + rows; r++) {
     for (let c = 0; c < columns; c++) {
-      const text = worstCell(set, r, c);
+      const text = cell(r, c);
       if (text === null) {
         parts.push(1);
         u32(0);
@@ -404,8 +409,10 @@ export function override(mode: Mode, cmd: string, a: Args): unknown {
       const channel = a.onEvent as { onmessage: Send };
       return executeWorst(mode, (event) => channel.onmessage(event), (a.options as { planMode?: string } | undefined)?.planMode);
     }
-    case "result_rows":
-      return encodeWorst(a.set as number, a.start as number, a.count as number);
+    case "result_rows": {
+      const set = a.set as number;
+      return encodeCells(setRows(set), setColumns(set).length, a.start as number, a.count as number, (row, column) => worstCell(set, row, column));
+    }
     case "result_cell": {
       const text = worstCell(a.set as number, a.row as number, a.column as number);
       // A clipped JSON value with a bigint and a trailing zero, as nvarchar(max) holds.
