@@ -71,7 +71,7 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 
 **Windows installer.** It is not code-signed, so Windows can warn about an unknown publisher.
 
-**Tested SQL Server versions.** 2019 (15.0.4500.2), 2022 (16.0.4305.5) and 2025 (17.0.5035.5): Developer editions in Linux containers, with SQL authentication. These tests cover connecting, browsing, running queries and part of the management code, not every tool. Details in [compatibility](docs/compatibility.md).
+**Tested SQL Server versions.** 2019 (15.0.4520.7), 2022 (16.0.4335.5) and 2025 (17.0.5075.4): Developer editions in Linux containers, with SQL authentication. These tests cover connecting, browsing, running queries, `.dacpac` and `.bacpac` packages and part of the management code, not every tool. Details in [compatibility](docs/compatibility.md).
 
 **Not tested:**
 
@@ -81,6 +81,8 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 - On Linux: Kerberos, Microsoft Entra, specific ODBC drivers, and distributions other than the Ubuntu used for builds and tests
 - On Wayland: desktops other than GNOME, real GPUs and more than one monitor
 - DEB and RPM packages: the release workflow builds them but starts only the AppImage and the Flatpak
+
+**Downloads and terms.** IntelliSense needs SQL Tools Service, which Quervio downloads from Microsoft only if you choose to; on Linux it was included up to 0.1.50. The Microsoft tools and Microsoft Entra sign-in ask you once to accept Microsoft's license terms. Details in [Microsoft components](docs/features.md#microsoft-components).
 
 **Linux.**
 

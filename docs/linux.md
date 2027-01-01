@@ -207,8 +207,10 @@ bash scripts/test-linux-native.sh
 
 The test starts the package with real WebKitGTK in a temporary Xvfb display and a
 temporary XDG profile. It verifies rendering, opaque background, Tauri calls,
-included Microsoft components, saving/deleting a test saved connection in the
-keyring and reading/writing Unicode SQL files. It does not open SQL Sessions and
+the included Microsoft bridge, which must refuse to run before its terms are
+accepted, saving/deleting a test saved connection in the keyring and reading/writing
+Unicode SQL files. It checks that SQL Tools Service is not in the package, then
+downloads it as the app does, so it needs the network. It does not open SQL Sessions and
 does not use the user's data or passwords. The screenshot and the report are in
 `target/linux-smoke/appimage`, or in the configured `CARGO_TARGET_DIR`.
 

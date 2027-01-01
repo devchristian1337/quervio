@@ -41,11 +41,13 @@ Quervio does not add to it and cannot see it.
   usage and diagnostic data. To turn this off, set the environment variable
   `DACFX_TELEMETRY_OPTOUT` to `1` and restart Quervio. See
   [Usage data collection](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage#usage-data-collection).
+- **The .NET runtime** of the Microsoft bridge, on Windows, can add details to the
+  crash reports that Windows Error Reporting sends, following your Windows settings.
 
 ### Who processes the data
 
 - GitHub: [GitHub Privacy Statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement)
-- Microsoft (Entra ID, Azure, WebView2, DacFx): [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement)
+- Microsoft (Entra ID, Azure, WebView2, DacFx, .NET): [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement)
 - Your SQL Server instances: whoever operates them, such as your organization or
   its hosting provider
 
@@ -63,8 +65,8 @@ sandbox folder. **Settings › About** shows the exact location.
 | Open query tabs, including unsaved SQL, as readable text | `tabs.json` and `tabs.json.bak` |
 | Preferences | `settings.json`, and `settings.json.bak` when a file that could not be read was replaced |
 | Microsoft Entra account record: account name and identifiers, no tokens | `identity.json`, on Linux in `~/.config/com.quervio.app` |
-| Optional components you install or select | `components` |
-| Diagram layouts and whether you have seen the tour | The WebView's local storage |
+| Optional components you install or select, and that you accepted the terms of the Microsoft components | `components` |
+| Diagram layouts, whether you have seen the tour and whether to offer SQL Tools Service | The WebView's local storage |
 
 Query results are held in memory and are written to disk only when you export
 them. Files you save or export stay where you put them.

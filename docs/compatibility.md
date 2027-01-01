@@ -13,11 +13,16 @@ requests and manual runs (the only way for a branch without a pull request). It 
   the desktop executable, browser tests with mocks and the Microsoft bridge self-test.
 - SQL Server Developer 2019, 2022 and 2025 in separate Linux x64 containers:
   SQL authentication, actual version, and the driver, catalog, execution and
-  management tests of the Rust core.
+  management tests of the Rust core. Then the published Linux bridge extracts,
+  previews and publishes a `.dacpac`, and exports and imports a `.bacpac`, with
+  the data compared, spatial and `hierarchyid` columns included.
+- Linux x64: the lists and texts in `licenses/` match what the builds contain.
 
 Packaging and the native Linux x64/ARM64 tests remain in the manual
 [Linux packages](../.github/workflows/linux.yml) workflow. `Checks` publishes
-neither packages nor releases. The browser tests use the Chrome or Edge already
+neither packages nor releases. The package workflows inspect every finished package
+with `scripts/check-packages.mjs`: no component that may not be distributed, only
+reviewed NuGet versions, and every license text. The browser tests use the Chrome or Edge already
 installed, in CI as well as locally, or the browser given by `QUERVIO_BROWSER`.
 Locally three files run at a time; in CI one, in two separate jobs per system,
 because on GitHub's runners three were as fast as one and less stable. Both
@@ -49,6 +54,9 @@ node scripts/test-sql-compatibility.mjs --version 2022
 node scripts/test-sql-compatibility.mjs --version 2025
 ```
 
+Add `--bridge` and the path of a published Microsoft bridge to also test the
+`.dacpac` and `.bacpac` tools.
+
 The reports are written to `target/sql-compatibility/<version>-<timestamp>/`:
 
 - `server.json`: version, update level, edition, engine type, observed
@@ -79,14 +87,15 @@ from this table: update it together with the matrix.
 | SQL Server 2019, SQL authentication | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 15.0.4500.2, Windows x64 client; [report](validation/sql-server-2019-2026-11-06.json) |
 | SQL Server 2022, SQL authentication, new matrix | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 16.0.4305.5, Windows x64 client; [report](validation/sql-server-2022-2026-11-06.json) |
 | SQL Server 2025, SQL authentication | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 17.0.5035.5, Windows x64 client; [report](validation/sql-server-2025-2026-11-06.json) |
+| SQL Server 2019, 2022 and 2025, SQL authentication, with the bridge's `.dacpac` and `.bacpac` tools | Dedicated CI jobs | 2027-01-01: passed on 15.0.4520.7, 16.0.4335.5 and 17.0.5075.4, Linux x64 client, DacFx 170.2.70 without Microsoft.SqlServer.Types; [run](https://github.com/devchristian1337/quervio/actions/runs/53066087664) |
 | SQL Server 2012/2014/2016/2017 | Dedicated environment and the manual procedure below | To be verified |
-| SQL Server on Windows, Windows authentication | Windows client and dedicated instance in the test domain | To be verified |
+| SQL Server on Windows, Windows authentication | Windows client and dedicated instance in the test domain | To be verified. Not tested for 0.1.51 either: no instance was available that the test account could open |
 | Azure SQL Database, SQL/Entra | Dedicated Azure database and test identity | To be verified |
 | Azure SQL Managed Instance, SQL/Entra | Dedicated Azure instance and test identity | To be verified |
 
 The automatic matrix covers the Rust core from a Linux client. It does not certify
-interactive Entra login, the bridge against those servers, the native desktop
-interface, operations with Windows certificates or the administrative functions
+interactive Entra login, the other bridge tools against those servers, the native
+desktop interface, operations with Windows certificates or the administrative functions
 the suites do not exercise. Do not run the suites that create/delete databases on
 Azure SQL Database or on shared environments.
 
@@ -94,9 +103,7 @@ The three tests of 2026-11-06 were run locally with Quervio 0.1.34 from Windows 
 against Linux x64 containers, using the same procedure configured in CI. For each
 version, 6 catalog tests, 1 version and authentication check, 7 driver tests,
 11 execution tests and 3 management tests passed. The containers were removed at
-the end. The `Checks` workflow was validated with actionlint 1.7.12; its execution
-on the GitHub Windows/Linux runners is still to be verified after the changes are
-published.
+the end.
 
 ## Linux packages on Wayland
 
