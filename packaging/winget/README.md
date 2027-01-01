@@ -54,7 +54,9 @@ reusing the previous manifest with the new URL and SHA256. It requires:
 Manifests up to 0.1.47 in winget-pkgs state `License: Proprietary`, and the tool
 that creates the pull request (komac) takes `License` from the previous manifest.
 For this reason, after the submission, the workflow writes into the pull request
-the license GitHub recognizes for this repository, if it is different.
+the license GitHub recognizes for this repository, if it is different. It does the
+same with `PackageUrl`, which points to the website, and with the descriptions: change
+them in the workflow.
 
 To submit an already published release again: Actions › WinGet › Run workflow,
 with the tag (for example `v0.1.36`).

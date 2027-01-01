@@ -46,7 +46,9 @@
       "nsis"
     ],
     "publisher": "devchristian1337",
-    "shortDescription": "SQL Server desktop client",
+    "homepage": "https://quervio.vercel.app/",
+    "shortDescription": "Open-source SQL Server client",
+    "longDescription": "An open-source SQL Server client for Linux and Windows, laid out like SSMS. Run queries, read execution plans, and manage SQL Server Agent jobs, backups and restores.",
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",

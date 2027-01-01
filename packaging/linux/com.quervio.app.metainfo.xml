@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.quervio.app</id>
+  <name>Quervio</name>
+  <summary>Open-source SQL Server client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.devchristian1337">
+    <name>devchristian1337</name>
+  </developer>
+  <description>
+    <p>Quervio is a desktop client for SQL Server, laid out like SSMS. The server can run on Linux or Windows, on your computer or elsewhere.</p>
+    <ul>
+      <li>Write and run T-SQL, with one session per tab</li>
+      <li>Read estimated and actual execution plans, and open .sqlplan files</li>
+      <li>Manage SQL Server Agent jobs, alerts and operators</li>
+      <li>Back up and restore databases</li>
+      <li>Watch server load and blocked sessions in Activity Monitor</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.quervio.app.desktop</launchable>
+  <url type="homepage">https://quervio.vercel.app/</url>
+  <url type="bugtracker">https://github.com/devchristian1337/quervio/issues</url>
+  <url type="vcs-browser">https://github.com/devchristian1337/quervio</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A query with its results</caption>
+      <image>https://raw.githubusercontent.com/devchristian1337/quervio/main/docs/media/query-results.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>An execution plan with the properties of an operator</caption>
+      <image>https://raw.githubusercontent.com/devchristian1337/quervio/main/docs/media/execution-plan.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Activity Monitor</caption>
+      <image>https://raw.githubusercontent.com/devchristian1337/quervio/main/docs/media/activity-monitor.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+</component>

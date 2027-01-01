@@ -1,6 +1,6 @@
 [package]
 name = "quervio"
-description = "SQL Server management tool"
+description = "Open-source SQL Server client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

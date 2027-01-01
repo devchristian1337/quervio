@@ -27,6 +27,8 @@ Once the installation is complete, start **Quervio** from the application menu.
 The package points to the Flathub repository from which to install the GNOME 50
 runtime; you do not need the GNOME desktop. Node, Rust and a .NET SDK are not needed.
 The bundle is distributed on GitHub Releases, not in the Flathub catalog.
+Its description, screenshots and links for the software manager are in
+`packaging/linux/com.quervio.app.metainfo.xml`.
 
 Alternatively, open the DEB/RPM with the distribution's package manager.
 The AppImage is a portable file that you make executable; it runs on X11 or
