@@ -358,6 +358,9 @@ per la revisione dei metadati **a cui sono stati chiesti**.
 
 | Da | Evento | A |
 |---|---|---|
+| Non installato | richiesta | Non installato; catalogo locale e, una volta per avvio, offerta di scaricarlo |
+| Non installato | download confermato, SHA-256 corretto | Servizio assente |
+| Non installato | download rifiutato, fallito o con SHA-256 diverso | Non installato |
 | Servizio assente | richiesta | in avvio, poi attivo |
 | Attivo | errore della scheda | Attivo |
 | Attivo | processo terminato, timeout, trasporto interrotto | Assente; nel frontend catalogo locale per 30 s |
@@ -365,6 +368,20 @@ per la revisione dei metadati **a cui sono stati chiesti**.
 | Documento chiuso | richiesta | connesso, testo aperto |
 | Documento connesso | altro database o revisione | riconnesso |
 | Cache del catalogo valida | DDL, aggiorna, 60 s | da rileggere |
+
+### Termini dei componenti Microsoft
+
+`src-tauri/src/terms.rs`, `src/lib/invoke.ts`, `src/stores/components.ts`.
+
+**Invariante**: il bridge non si avvia, nemmeno per l'accesso Entra, finché il profilo non ha
+accettato i testi attuali. Il rifiuto arriva prima di qualsiasi effetto, quindi il comando si può ripetere.
+
+| Da | Evento | A |
+|---|---|---|
+| Da accettare | comando che usa il bridge | dialogo, uno solo anche per più richieste insieme |
+| Dialogo | accetta | Accettati; i comandi in attesa ripartono una volta |
+| Dialogo | rifiuta o chiude | Da accettare; i comandi in attesa falliscono |
+| Accettati | nuova versione con testi diversi | Da accettare |
 
 ## 14. Dialoghi e richieste con revisione
 

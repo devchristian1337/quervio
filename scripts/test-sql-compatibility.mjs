@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { version: { type: "string", default: "2022" } } });
+// --bridge also tries the .dacpac and .bacpac tools of a published Microsoft bridge.
+const { values } = parseArgs({ options: { version: { type: "string", default: "2022" }, bridge: { type: "string" } } });
 const majors = { "2019": "15", "2022": "16", "2025": "17" };
 if (!Object.hasOwn(majors, values.version)) throw new Error("Supported test versions: 2019, 2022, 2025.");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -106,6 +107,7 @@ try {
     // This Windows-only check deliberately targets the PC's default instance,
     // not QUERVIO_TEST_SERVER. Keep this runner exclusively on its container.
     "--", "--ignored", "--skip", "bare_localhost_without_a_local_instance_explains_itself"], { env });
+  if (values.bridge) await run(process.execPath, ["scripts/test-bridge-packages.mjs", path.resolve(values.bridge)], { env });
   report.status = "passed";
 } catch (error) {
   // Do not print raw subprocess errors: diagnostic output must never disclose

@@ -22,8 +22,9 @@ stessi; non usiamo Wine e non cambiamo le Sessioni dedicate delle Schede query.
   Le voci sono separate per cartella dati e id della Connessione salvata.
 - Il bridge .NET viene pubblicato self-contained per l'architettura Linux.
   SQL Tools Service è una distribuzione ufficiale Microsoft, con versione e
-  SHA-256 fissati separatamente per x64 e ARM64. Il packaging include entrambi
-  i componenti; non distribuisce gli eseguibili Windows su Linux.
+  SHA-256 fissati separatamente per x64 e ARM64. Fino alla 0.1.50 il packaging
+  includeva entrambi i componenti; ora solo il bridge (ADR 0008). Non distribuisce
+  gli eseguibili Windows su Linux.
   Il solo provider opzionale di profiling CoreCLR/LTTng viene escluso: richiede
   `liblttng-ust.so.0`, assente sulle distribuzioni con la nuova ABI. Non è usato
   dalle funzioni SQL o dagli Extended Events. I self-test verificano il bridge

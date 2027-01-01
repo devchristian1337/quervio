@@ -1,0 +1,35 @@
+TERMS FOR THE MICROSOFT COMPONENTS IN QUERVIO
+
+Quervio's own code is under the MIT License. The Microsoft bridge that comes
+with it also contains software that Microsoft licenses, and does not sell:
+
+- Microsoft SQL Server Data-Tier Application Framework (DacFx)
+- Microsoft.Data.SqlClient.SNI library (Windows only)
+- Microsoft .NET Library: parts of the .NET runtime (Windows only)
+
+Their license terms follow this page. By accepting, you agree to them and to
+the points below, which protect these components and Microsoft. If you do not
+accept, do not use the Microsoft bridge: the rest of Quervio works without it.
+
+1. You may use these components only as part of Quervio, and only as their
+   license terms allow.
+2. You may not work around their technical limitations; reverse engineer,
+   decompile or disassemble them, except where the law or the license of an
+   open source component allows it; remove or change their notices; use them
+   against the law; or share, publish, rent or lease them on their own.
+3. If you redistribute Quervio with these components, you must meet the
+   distribution requirements of their license terms, and require those who
+   receive it to agree to terms that protect them and Microsoft at least as
+   much as these.
+4. They are licensed "as is". Microsoft gives no express warranties,
+   guarantees or conditions and, where the law allows, excludes the implied
+   ones. From Microsoft and its suppliers you can recover only direct damages
+   up to U.S. $5.00, and no other damages, where the law allows this limit.
+5. Microsoft provides no support for them, and is neither the publisher of
+   Quervio nor its sponsor.
+6. Export laws apply to them.
+7. They can send usage and diagnostic data to Microsoft. See the Quervio
+   privacy policy: https://github.com/devchristian1337/quervio/blob/main/PRIVACY.md
+
+Nothing here limits the rights that the law of your country gives you, or the
+MIT License of Quervio's own code.

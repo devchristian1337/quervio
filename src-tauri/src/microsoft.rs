@@ -48,6 +48,7 @@ pub fn is_write(action: &str) -> bool {
 }
 
 pub async fn access_token(data_dir: &std::path::Path, resource_dir: &std::path::Path) -> CommandResult<(String, u64)> {
+    crate::terms::require(data_dir)?;
     let path = crate::management::find_bridge(data_dir, resource_dir)
         .ok_or("Microsoft Entra authentication requires the Microsoft bridge. Open Tools > Microsoft Components.")?;
     let mut command = Command::new(path);
@@ -125,6 +126,7 @@ pub async fn run(
     if !read_only && !request.confirmed {
         return Err("Confirm the Microsoft operation before executing it.".into());
     }
+    crate::terms::require(explorer.data_dir())?;
     let path = crate::management::selected_component(app, "bridge")
         .or_else(|| crate::management::bridge_path(app))
         .ok_or("The Microsoft bridge is not configured. Open Tools > Components.")?;

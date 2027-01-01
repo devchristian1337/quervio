@@ -198,11 +198,7 @@ pub(crate) fn service_path(app: &tauri::AppHandle) -> Option<PathBuf> {
             paths.push(dir.join("components/sqltools").join(name));
         }
     }
-    if let Ok(dir) = app.path().resource_dir() {
-        for name in crate::platform::SQLTOOLS {
-            paths.push(dir.join("sqltools").join(name));
-        }
-    }
+    // Never in the package: it contains files Quervio may not distribute.
     paths.into_iter().find(|p| p.is_file())
 }
 

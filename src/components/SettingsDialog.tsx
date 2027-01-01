@@ -704,6 +704,8 @@ function ShortcutRow({
 
 // ─── About ──────────────────────────────────────────────────────────────────
 
+// The main ones. Every component and text is in THIRD_PARTY_NOTICES.md and
+// licenses/, which come with the app.
 const LICENSES: [string, string][] = [
   ["Tauri", "MIT / Apache-2.0"],
   ["mssql-tds (Microsoft)", "MIT"],
@@ -717,6 +719,11 @@ const LICENSES: [string, string][] = [
   ["Lucide icons", "ISC"],
   ["Zustand", "MIT"],
   ["Ark UI", "MIT"],
+  ["Animate UI", "MIT + Commons Clause"],
+  ["Velopack", "MIT"],
+  ["SQL Management Objects, Microsoft.Data.SqlClient", "MIT"],
+  ["Microsoft DacFx", "Microsoft terms"],
+  [".NET runtime", isLinux ? "MIT" : "MIT and Microsoft terms"],
 ];
 
 const FONT_LICENCES: [string, string][] = [
@@ -860,6 +867,10 @@ function AboutSection() {
           </div>
         ))}
       </div>
+
+      <p className="mt-2 text-xs text-muted-foreground">
+        Every license is in THIRD_PARTY_NOTICES.md and the licenses folder, where Quervio is installed.
+      </p>
 
       <h4 className="mt-8 mb-2 text-sm font-semibold">Fonts</h4>
       <div role="group" aria-label="Font licences" className="divide-y rounded-md border">

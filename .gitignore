@@ -45,5 +45,5 @@ dist-ssr
 !/src-tauri/resources/microsoft/README.txt
 /src-tauri/resources/linux/microsoft/*
 !/src-tauri/resources/linux/microsoft/README.txt
-/src-tauri/resources/linux/sqltools/*
-!/src-tauri/resources/linux/sqltools/README.txt
+# Staged there up to 0.1.50; never packaged now.
+/src-tauri/resources/linux/sqltools/

@@ -76,6 +76,12 @@ jobs:
         run: |
           bash scripts/build-microsoft.sh
           src-tauri/resources/linux/microsoft/Quervio.MicrosoftBridge --self-test
+      - name: Third-party licenses are up to date
+        if: runner.os == 'Linux'
+        run: |
+          cargo fetch --locked
+          node scripts/generate-notices.mjs --check
+          node --test scripts/check-packages.test.mjs
 
   # Apart from the desktop job, as they need no Rust, and in two halves.
   ui:
@@ -118,6 +124,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Microsoft bridge
+        run: bash scripts/build-microsoft.sh
       - name: Core prerequisites
         run: |
           sudo apt-get update
@@ -129,7 +140,7 @@ jobs:
       - name: Dedicated SQL Server integration tests
         env:
           TEST_SQL_VERSION: ${{ matrix.version }}
-        run: node scripts/test-sql-compatibility.mjs --version "$TEST_SQL_VERSION"
+        run: node scripts/test-sql-compatibility.mjs --version "$TEST_SQL_VERSION" --bridge src-tauri/resources/linux/microsoft/Quervio.MicrosoftBridge
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

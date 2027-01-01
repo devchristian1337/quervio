@@ -72,8 +72,11 @@ produced on the workflow's Ubuntu 22.04 base.
   desktop session (GNOME Keyring, or KWallet with the service enabled). The
   service must be running and unlocked. Passwords are not written in plain text,
   and Windows DPAPI files cannot be imported as Linux passwords.
-- The Microsoft .NET 10 bridge and SQL Tools Service for Linux are included by
-  the packaging. The end user does not need a .NET SDK. The native .NET libraries
+- The Microsoft .NET 10 bridge for Linux is included by the packaging; SQL Tools
+  Service, for IntelliSense, is not. Quervio offers to download it from Microsoft's
+  release the first time the editor could use it, at a fixed version and with its
+  SHA-256 checked, and works without it
+  ([what changes](features.md#microsoft-components)). The end user does not need a .NET SDK. The native .NET libraries
   require ICU, OpenSSL, Kerberos and libsecret; the Flatpak runtime or the system
   must provide them. ODBC requires a driver and unixODBC for the same architecture.
 - Integrated authentication on Linux depends on Kerberos and the user's tickets.
@@ -88,7 +91,7 @@ produced on the workflow's Ubuntu 22.04 base.
 - The initial Linux packages are updated by installing the new version.
   Automatic Velopack updates remain available on Windows.
 
-Flatpak includes the app's resources and the Microsoft components, while the
+Flatpak includes the app's resources and the Microsoft bridge, while the
 GNOME runtime is installed separately. The sandbox allows access to the network,
 the desktop, the keyring and the home folder to open/save scripts and files. ODBC
 drivers and Kerberos configurations needed inside the sandbox require specific
@@ -113,11 +116,9 @@ bash scripts/pack-linux.sh
 ```
 
 The script installs the frontend dependencies from the lockfile, publishes and
-verifies the Linux bridge, downloads SQL Tools Service with a verified SHA-256 and
-generates AppImage, DEB and RPM under `target/release/bundle` (or in the
+verifies the Linux bridge and generates AppImage, DEB and RPM under `target/release/bundle` (or in the
 configured `CARGO_TARGET_DIR`). It does not modify Git and publishes nothing. The
-runtime download of SQL Tools Service, if needed, requires Bash, curl, tar and
-sha256sum.
+download of SQL Tools Service in the app requires Bash, curl, tar and sha256sum.
 
 Compilation and packaging are separate: `scripts/bundle-linux.sh` can recreate
 the packages from an already compiled release executable, preparing the resources

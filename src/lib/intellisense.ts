@@ -21,6 +21,7 @@ import {
   tableReferences,
   type CatalogObject,
 } from "@/lib/sql-completion";
+import { languageAvailable, resetLanguageComponent } from "@/lib/language-component";
 import { useQueries } from "@/stores/queries";
 import { useTemplates } from "@/stores/templates";
 import { metadataRevision } from "@/lib/metadata-events";
@@ -86,7 +87,6 @@ const metadata = new Map<
   string,
   { loaded: number; data: DataTable; revision: number }
 >();
-let component: { checked: number; available: boolean } | null = null;
 // After a failure or a timeout (up to 25 s), the catalog answers for a while
 // instead of every keystroke waiting on the service again.
 let serviceFailedAt = 0;
@@ -94,7 +94,7 @@ const SERVICE_RETRY_MS = 30000;
 export let languageStatus = "Checking language services…";
 export function invalidateMetadata() {
   metadata.clear();
-  component = null;
+  resetLanguageComponent();
   serviceFailedAt = 0;
 }
 async function cached(
@@ -144,16 +144,7 @@ async function request(
     tab.status === "disconnected"
   )
     return null;
-  if (!component || Date.now() - component.checked > 5000) {
-    const list = await management.dependencies();
-    component = {
-      checked: Date.now(),
-      available: list.some(
-        (d) => d.name === "SQL Tools Service" && d.available,
-      ),
-    };
-  }
-  if (!component.available) {
+  if (!(await languageAvailable())) {
     languageStatus =
       "Catalog completion · configure SQL Tools Service for semantic IntelliSense";
     return null;

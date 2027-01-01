@@ -1,6 +1,6 @@
 # Quervio privacy policy
 
-Last updated: 29 December 2026. Applies to Quervio 0.1.35 and later, on Windows
+Last updated: 1 January 2027. Applies to Quervio 0.1.35 and later, on Windows
 and Linux.
 
 Quervio is a desktop SQL Server client published by
@@ -20,7 +20,7 @@ does.
 | Service | When | What is sent |
 | --- | --- | --- |
 | The SQL Server instances you choose, including Azure SQL | When you connect, browse, run queries or use the management tools | Your login or access token, the application name, your computer name, the SQL you run and the data you import. Autocompletion and Object Explorer also read database metadata |
-| GitHub (`github.com` and its download hosts) | On Windows, a check for a new version shortly after start-up and when you select **Check for updates**; the download only when you start it. On both systems, when you choose to install SQL Tools Service | Ordinary web requests for public release files. No account, connection or database data |
+| GitHub (`github.com` and its download hosts) | On Windows, a check for a new version shortly after start-up and when you select **Check for updates**; the download only when you start it. On both systems, the download of SQL Tools Service from Microsoft's release, only after you choose it | Ordinary web requests for public release files. No account, connection or database data |
 | Microsoft Entra ID | Only when you use Microsoft Entra authentication or the Azure tools | The sign-in happens in your browser, on Microsoft's page. Quervio receives the resulting tokens, not your Microsoft password |
 | Azure Resource Manager (`management.azure.com`) | Only when you use the Azure SQL restore and retention tools | An access token, the Azure resource IDs you enter and the settings of the operation |
 

@@ -14,9 +14,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/windows.yml
+      - licenses/**
       - scripts/build-microsoft.ps1
+      - scripts/check-packages.mjs
       - scripts/pack-velopack.ps1
       - scripts/test-windows-installer.ps1
+      - tools/Quervio.MicrosoftBridge/**
 
 permissions:
   contents: read

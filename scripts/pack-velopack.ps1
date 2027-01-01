@@ -83,7 +83,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $root 'src-tauri/resources/microsoft
 }
 
 # A missing tool otherwise fails halfway through the build with a vague error.
-$tools = @('dotnet', 'pnpm', 'cargo')
+$tools = @('dotnet', 'pnpm', 'cargo', 'node')
 if ($Publish -and -not $Token) { $tools += 'gh' }
 $missing = @($tools | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
 if ($missing.Count -gt 0) {
@@ -108,6 +108,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'src-tauri/resources/microsoft') -Destination (Join-Path $publishDir 'microsoft') -Recurse
     Remove-Item -LiteralPath (Join-Path $publishDir 'microsoft/README.txt') -ErrorAction SilentlyContinue
     Copy-Item -LiteralPath (Join-Path $root 'scripts/install-sqltools.ps1') -Destination $publishDir
+    # Required by the licenses of what is inside: see THIRD_PARTY_NOTICES.md.
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE'), (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $publishDir
+    Copy-Item -LiteralPath (Join-Path $root 'licenses') -Destination (Join-Path $publishDir 'licenses') -Recurse
 
     if ($Publish) {
         if (-not $Token) { $Token = gh auth token }
@@ -129,6 +132,14 @@ try {
         $pack += @('--releaseNotes', $notesFile)
     }
     Invoke-Step 'vpk pack' { dotnet vpk @pack }
+
+    # Before any upload: no forbidden component, and every license text. The
+    # folder also holds the previous release, which vpk read for the delta.
+    $made = @(Get-ChildItem -LiteralPath $releasesDir -File | Where-Object {
+        $_.Name -like "$packId-$version-*.nupkg" -or $_.Name -like "$packId-win-*.zip" -or $_.Name -like "$packId-win-*.exe"
+    } | ForEach-Object FullName)
+    if ($made.Count -lt 3) { throw "Expected the installer, portable and full packages in $releasesDir." }
+    Invoke-Step 'Package inspection' { node scripts/check-packages.mjs @made }
 
     if ($Publish) {
         $upload = @('upload', 'github', '-o', $releasesDir, '--repoUrl', $repo,

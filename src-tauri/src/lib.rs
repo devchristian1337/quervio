@@ -11,6 +11,7 @@ mod processes;
 mod query;
 mod settings;
 mod tabs;
+mod terms;
 mod updates;
 
 use std::path::Path;
@@ -62,6 +63,8 @@ pub fn run() {
             management::management_bridge_prepare,
             management::management_component_select,
             management::management_install_language,
+            terms::microsoft_terms,
+            terms::microsoft_terms_accept,
             language::language_request,
             language::language_close,
             explorer::list_connections,

@@ -65,7 +65,9 @@ desktop layout; they do not certify server operations. The helper self-test chec
 CSV/Excel round trips, NULL versus empty strings, Unicode, decimal(38), binary
 conversion, formula rejection/text cells, the text of SQL values shared with the
 results grid and DACPAC snapshot/hash consistency
-without connecting to SQL Server.
+without connecting to SQL Server. `scripts/test-sql-compatibility.mjs --bridge
+<published bridge>` also extracts, publishes, exports and imports real packages on
+its disposable SQL Server.
 
 SQL integration tests remain opt-in and use only `QUERVIO_TEST_*` settings. The
 new management tests cover metadata, non-executing estimated plans, untruncated
@@ -108,6 +110,22 @@ Build it with the .NET 10 SDK:
 This publishes to `src-tauri/resources/microsoft`, which is detected in development
 and included by the Tauri resource mapping when present. The installer user does
 not need a .NET SDK.
+
+### Licenses of what ships
+
+Read the license of a component before adding it or changing its version: some
+Microsoft packages may not be redistributed, and it can change between versions of
+the same one. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) records the
+decisions. Then write the lists and texts again, from the crates, npm packages and
+NuGet packages that the builds really contain:
+
+```powershell
+node scripts/generate-notices.mjs
+```
+
+`Checks` fails if they are out of date. The packaging inspects every finished
+package with `scripts/check-packages.mjs`, which fails on a forbidden component, a
+NuGet package or version nobody reviewed, or a missing license text.
 
 ## Build the installer
 

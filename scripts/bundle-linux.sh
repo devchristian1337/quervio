@@ -8,10 +8,10 @@ target="$(realpath -- "$target")"
 release="$target/release"
 test -x "$release/quervio"
 test -x src-tauri/resources/linux/microsoft/Quervio.MicrosoftBridge
-test -x src-tauri/resources/linux/sqltools/MicrosoftSqlToolsServiceLayer
 # Build scripts can leave removed resources in target/. Replace only this
 # app's generated component directories and AppImage staging directories.
-for directory in "$release/microsoft" "$release/sqltools" \
+# "sqltools" was there up to 0.1.50: it must not reach a package again.
+for directory in "$release/microsoft" "$release/sqltools" "$release/licenses" \
   "$release/bundle/appimage/Quervio.AppDir" "$release/bundle/appimage_deb"; do
   resolved="$(realpath -m -- "$directory")"
   case "$resolved" in "$release/"*) ;; *) printf 'Unsafe output path: %s\n' "$resolved" >&2; exit 1 ;; esac
@@ -20,16 +20,13 @@ done
 # Optional LTTng tracing is not a dependency of the application's SQL tools.
 # Prepare both src-tauri/resources/linux/ (read by `tauri bundle`) and
 # `$release/` so standalone `bundle-linux.sh` runs stay self-contained.
-rm -f -- src-tauri/resources/linux/microsoft/libcoreclrtraceptprovider.so \
-  src-tauri/resources/linux/sqltools/libcoreclrtraceptprovider.so
-chmod -R u+rwX,go+rX,go-w -- src-tauri/resources/linux/microsoft src-tauri/resources/linux/sqltools
+rm -f -- src-tauri/resources/linux/microsoft/libcoreclrtraceptprovider.so
+chmod -R u+rwX,go+rX,go-w -- src-tauri/resources/linux/microsoft
 chmod 644 -- scripts/install-sqltools.sh
 cp -a -- src-tauri/resources/linux/microsoft "$release/microsoft"
-cp -a -- src-tauri/resources/linux/sqltools "$release/sqltools"
 cp -- scripts/install-sqltools.sh "$release/install-sqltools.sh"
-rm -f -- "$release/microsoft/libcoreclrtraceptprovider.so" "$release/sqltools/libcoreclrtraceptprovider.so" \
-  "$release/microsoft/README.txt" "$release/sqltools/README.txt"
-chmod -R u+rwX,go+rX,go-w -- "$release/microsoft" "$release/sqltools"
+rm -f -- "$release/microsoft/libcoreclrtraceptprovider.so" "$release/microsoft/README.txt"
+chmod -R u+rwX,go+rX,go-w -- "$release/microsoft"
 chmod 644 -- "$release/install-sqltools.sh"
 "$release/microsoft/Quervio.MicrosoftBridge" --self-test
 export APPIMAGE_EXTRACT_AND_RUN=1

@@ -27,6 +27,7 @@ import {
   type ServerCapabilities,
 } from "@/lib/management-api";
 import { loadable } from "@/lib/loadable";
+import { SQL_TOOLS_VERSION, useComponents } from "@/stores/components";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Search, Wrench, X } from "lucide-react";
 import {
@@ -383,26 +384,13 @@ const ToolFrame = memo(function ToolFrame({ tab, active = true }: { tab: ToolTab
 function Components() {
   const [dependencies, setDependencies] = useState<Dependency[]>([]),
     [error, setError] = useState<string | null>(null);
-  const [installing, setInstalling] = useState(false),
-    [progress, setProgress] = useState("");
-  async function install() {
-    setInstalling(true);
-    setError(null);
-    try {
-      await management.installLanguage((event) => setProgress(event.message));
-      refresh();
-    } catch (error) {
-      setError(errorMessage(error));
-    } finally {
-      setInstalling(false);
-    }
-  }
+  const installed = useComponents((state) => state.installed);
   function refresh() {
     void management
       .dependencies()
       .then(setDependencies, (e) => setError(errorMessage(e)));
   }
-  useEffect(refresh, []);
+  useEffect(refresh, [installed]);
   async function select(kind: "bridge" | "language") {
     try {
       const path = await open({
@@ -420,16 +408,12 @@ function Components() {
   return (
     <div className="flex flex-col gap-3 overflow-auto">
       {error && <Notice error>{error}</Notice>}
-      {progress && <Notice>{progress}</Notice>}
       <Button
         variant="outline"
         className="self-start"
-        disabled={installing}
-        onClick={() => void install()}
+        onClick={() => useComponents.getState().setLanguageOpen(true)}
       >
-        {installing
-          ? "Installing…"
-          : "Install SQL Tools Service 6.0.20261023.1"}
+        Install SQL Tools Service {SQL_TOOLS_VERSION}
       </Button>
       {dependencies.map((dependency, index) => (
         <div key={dependency.name} className="rounded-md border p-3">

@@ -2,7 +2,10 @@
   "bundle": {
     "resources": {
       "resources/microsoft/": "microsoft/",
-      "../scripts/install-sqltools.ps1": "install-sqltools.ps1"
+      "../scripts/install-sqltools.ps1": "install-sqltools.ps1",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../licenses/": "licenses/"
     }
   }
 }

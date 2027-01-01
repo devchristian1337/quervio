@@ -24,7 +24,7 @@ async function request(method, route, body) {
     method,
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(90000),
+    signal: AbortSignal.timeout(330000),
   });
   const result = await response.json();
   if (!response.ok || result.value?.error) throw new Error(JSON.stringify(result));
@@ -58,16 +58,17 @@ function publicPayload() {
   assert.equal(listing.status, 0, listing.stderr);
   let checked = 0;
   for (const line of listing.stdout.split("\n")) {
-    if (!line.includes("/usr/lib/Quervio/") || !/\/(microsoft|sqltools)(\/|$)/.test(line)) continue;
+    if (!line.includes("/usr/lib/Quervio/") || !/\/(microsoft|licenses)(\/|$)/.test(line)) continue;
     const mode = line.trim().split(/\s+/)[0];
     if (mode.startsWith("l")) continue;
     assert.equal(mode[7], "r", `Private package resource: ${line}`);
-    if (mode.startsWith("d") || /\/(Quervio.MicrosoftBridge|MicrosoftSqlToolsServiceLayer)$/.test(line)) {
+    if (mode.startsWith("d") || /\/Quervio.MicrosoftBridge$/.test(line)) {
       assert.equal(mode[9], "x", `Non-traversable package resource: ${line}`);
     }
     checked++;
   }
-  assert.ok(checked > 100, "The package must contain the Microsoft payloads");
+  assert.ok(checked > 100, "The package must contain the Microsoft bridge and the licenses");
+  assert.ok(!/SqlTools|SqlServer\.Types/.test(listing.stdout), "The package must not contain SQL Tools Service");
 }
 
 try {
@@ -104,9 +105,11 @@ try {
   assert.ok(dataDir.startsWith(process.env.XDG_DATA_HOME + path.sep));
   const dependencies = await invoke("management_dependencies");
   assert.equal(dependencies.length, 2);
-  assert.ok(dependencies.every(dependency => dependency.available), JSON.stringify(dependencies));
-  assert.ok(dependencies.every(dependency => !dependency.path.endsWith(".exe")));
-  assert.ok(dependencies.every(dependency => dependency.path.includes(flatpak ? "/app/lib/Quervio/" : "/usr/lib/Quervio/")), "Use components inside the package");
+  const [bridge, missing] = dependencies;
+  assert.ok(bridge.available && bridge.path.includes(flatpak ? "/app/lib/Quervio/" : "/usr/lib/Quervio/"), "Use the bridge inside the package");
+  // IntelliSense is a download: everything up to here worked without it.
+  assert.equal(missing.name, "SQL Tools Service");
+  assert.equal(missing.available, false, JSON.stringify(missing));
   if (!flatpak) publicPayload();
 
   const connection = await invoke("save_connection", {
@@ -119,6 +122,14 @@ try {
   });
   assert.ok(connection.id);
   const onEvent = await execute("return window.__TAURI_INTERNALS__.transformCallback(() => {})");
+  const refused = { action: "version", arguments: {}, confirmed: false };
+  await assert.rejects(() => invoke("management_bridge", {
+    id: connection.id, database: null, request: refused, previewToken: null, onEvent: `__CHANNEL__:${onEvent}`,
+  }), /MICROSOFT_TERMS_REQUIRED/);
+  const terms = await invoke("microsoft_terms");
+  assert.equal(terms.accepted, false);
+  assert.ok(terms.texts.some(({ text }) => text.includes("DATA-TIER APPLICATION FRAMEWORK")));
+  await invoke("microsoft_terms_accept", { id: terms.id });
   const bridgeVersion = await invoke("management_bridge", {
     id: connection.id, database: null,
     request: { action: "version", arguments: {}, confirmed: false },
@@ -152,6 +163,12 @@ try {
     await invoke("explorer_disconnect", { id: saved.id });
     await invoke("delete_connection", { id: saved.id });
   }
+  // The download the user can start, from Microsoft's release: pinned and verified.
+  await request("POST", `/session/${session}/timeouts`, { script: 300000, pageLoad: 60000 });
+  await invoke("management_install_language", { onEvent: `__CHANNEL__:${onEvent}` });
+  const installed = (await invoke("management_dependencies"))[1];
+  assert.ok(installed.available && installed.path.startsWith(dataDir), JSON.stringify(installed));
+  await request("POST", `/session/${session}/timeouts`, { script: 20000, pageLoad: 60000 });
   // The clipboard plugin fails here on Wayland without XWayland, as in the Flatpak.
   // GTK reads line ends back as LF.
   const copied = "SELECT N'città 漢字 €';\nGO\n";
@@ -171,7 +188,8 @@ try {
     application, format: flatpak ? "flatpak" : "appimage", display: process.env.GDK_BACKEND, platform: rendered.platform, background: rendered.background,
     size: [rendered.width, rendered.height], dependencies, sqlServer, checks: [
       "packaged WebKitGTK rendering", "opaque Linux theme", "native Tauri IPC",
-      "isolated profile", "bundled Microsoft components", "native keyring save/delete",
+      "isolated profile", "bundled Microsoft bridge, without SQL Tools Service", "native keyring save/delete",
+      "Microsoft terms required before the bridge runs", "SQL Tools Service downloaded and verified on request",
       "Unicode SQL file round trip", "Unicode clipboard round trip", "Save dialogs start outside the package",
       "Microsoft bridge launched through native IPC",
       ...(!flatpak ? ["component permissions usable when the mounted package is owned by root"] : []),

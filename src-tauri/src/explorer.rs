@@ -89,6 +89,10 @@ impl ExplorerState {
             .clone())
     }
 
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     pub(crate) async fn credential(
         &self,
         connection: &SavedConnection,

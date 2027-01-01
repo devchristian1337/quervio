@@ -60,6 +60,13 @@ const MOCK_ROWS = 1_000_000;
 const table = (columns: string[], rows: (string | null)[][] = []) => ({columns, rows, truncated: false});
 const PLAN = `<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.6" Build="16.0.0.0"><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT Id FROM dbo.Customer" StatementSubTreeCost="0.003"><QueryPlan><RelOp NodeId="0" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="100" EstimatedTotalSubtreeCost="0.003"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="100" /></RunTimeInformation><IndexScan /></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>`;
 const previews = new Map<string, string>();
+// The offer to download SQL Tools Service would cover other tests: ?offer shows it.
+try {
+  if (new URLSearchParams(location.search).has("offer")) localStorage.removeItem("quervio.sqltools-offer.v1");
+  else localStorage.setItem("quervio.sqltools-offer.v1", "declined");
+} catch {
+  // A test blocks the storage: the offer then stays away by itself.
+}
 const COLUMNS = ["Id", "Name", "Notes", "Payload"];
 
 let mockDescending = false;
@@ -145,6 +152,9 @@ mockIPC(async (cmd, args) => {
       }
     }
     case "management_prepare": {const token = crypto.randomUUID();previews.set(token, String(a.script));return {token, script: a.script, server: "Mock server", database: a.database ?? "master", expiresInSeconds: 300};}
+    case "microsoft_terms":return {id: "mock-terms", accepted: false, texts: [{title: "Mock terms", text: "MICROSOFT SOFTWARE LICENSE TERMS · browser mock"}]};
+    case "microsoft_terms_accept":return null;
+    case "management_install_language":throw "Browser mock: nothing was downloaded.";
     case "management_bridge_prepare":return {token: crypto.randomUUID(), server: "Mock server", database: a.database ?? "master"};
     case "management_apply": {if (!a.confirmed || !previews.delete(String(a.token))) throw new Error("Invalid preview.");return ["Browser mock: no SQL was submitted."];}
     case "management_discard":previews.delete(String(a.token));return null;

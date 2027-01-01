@@ -6,6 +6,7 @@ import {
 } from "@/components/ui/resizable";
 import { ObjectExplorer } from "@/components/ObjectExplorer";
 import { Workspace } from "@/components/management/Workspace";
+import { ComponentDialogs } from "@/components/management/ComponentDialogs";
 import { SqlcmdConfirmation } from "@/components/management/SqlcmdConfirmation";
 import { toast, Toaster } from "@/components/ui/basic-toast";
 import { SafetyDialogs } from "@/components/SafetyDialogs";
@@ -131,6 +132,7 @@ export default function App() {
     </ResizablePanelGroup>
     <SafetyDialogs />
     <SqlcmdConfirmation />
+    <ComponentDialogs />
     <SettingsDialog />
     <SsmsImportDialog />
     <FirstLaunchTour />

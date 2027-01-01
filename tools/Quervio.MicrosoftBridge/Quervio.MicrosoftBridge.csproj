@@ -15,7 +15,16 @@
     <EmbeddedResource Include="../../crates/quervio-core/src/format/cases.json" LogicalName="ValueTextCases" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
     <PackageReference Include="Microsoft.SqlServer.SqlManagementObjects" Version="181.37.1" />
-    <PackageReference Include="Microsoft.SqlServer.DacFx" Version="170.5.96" />
+    <!-- Exact versions, for their licenses: see THIRD_PARTY_NOTICES.md before changing one.
+         From 170.3 DacFx needs SqlServer.Types 170, an expired evaluation release. -->
+    <PackageReference Include="Microsoft.SqlServer.DacFx" Version="[170.2.70]" />
+    <PackageReference Include="Microsoft.Identity.Client.NativeInterop" Version="[0.20.8]" />
+    <!-- Needed by DacFx on paper, never shipped: the Types license allows only the files of
+         a list its package lacks, and only the MSBuild tasks of DacFx use MSBuild. -->
+    <PackageReference Include="Microsoft.SqlServer.Types" Version="[160.1000.6]" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Build" Version="[15.9.20]" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Build.Framework" Version="[15.9.20]" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="[15.9.20]" ExcludeAssets="all" />
     <PackageReference Include="Azure.Identity" Version="1.17.1" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <PackageReference Include="ExcelDataReader" Version="3.8.0" />

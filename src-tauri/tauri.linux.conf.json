@@ -21,8 +21,10 @@
     "targets": ["appimage", "deb", "rpm"],
     "resources": {
       "resources/linux/microsoft/": "microsoft/",
-      "resources/linux/sqltools/": "sqltools/",
-      "../scripts/install-sqltools.sh": "install-sqltools.sh"
+      "../scripts/install-sqltools.sh": "install-sqltools.sh",
+      "../LICENSE": "LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../licenses/": "licenses/"
     },
     "category": "Development",
     "linux": {

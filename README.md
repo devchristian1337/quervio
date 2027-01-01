@@ -22,7 +22,7 @@ Checksums for the Linux packages are on the [release page](https://github.com/de
 
 ## Features
 
-- **Queries**: each tab has its own session, so transactions and temporary tables stay in it. Autocomplete, formatting, snippets, SQLCMD mode, and recovery of unsaved tabs.
+- **Queries**: each tab has its own session, so transactions and temporary tables stay in it. Autocomplete (full IntelliSense after a [download from Microsoft](docs/features.md#microsoft-components) you choose), formatting, snippets, SQLCMD mode, and recovery of unsaved tabs.
 - **Results**: sort, find, freeze columns, export to CSV, Excel and Markdown.
 - **Execution plans**: estimated and actual, with operator properties. Opens and saves `.sqlplan` files.
 - **Object Explorer**: browse databases, tables, views, procedures and functions, and script them.
@@ -102,4 +102,4 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 
 ## License
 
-[MIT](LICENSE). Bundled fonts and Microsoft components keep their own licenses.
+[MIT](LICENSE) for Quervio's own code. Bundled fonts, libraries and Microsoft components keep their own licenses: see the [third-party notices](THIRD_PARTY_NOTICES.md).

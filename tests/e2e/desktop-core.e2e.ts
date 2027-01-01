@@ -158,12 +158,21 @@ describe("Quervio Real Desktop App — Shell, IPC, Persistence, Clipboard & Wind
     );
     const bridge = deps.find((d) => d.name.toLowerCase().includes("bridge"));
     if (bridge?.available) {
-      const { result } = await invokeTauriWithChannel<{ version: string }>("management_bridge", {
+      const version = {
         id: saved.id,
         database: null,
         request: { action: "version", arguments: {}, confirmed: false },
         previewToken: null,
-      });
+      };
+      await assert.rejects(
+        () => invokeTauriWithChannel("management_bridge", version),
+        /MICROSOFT_TERMS_REQUIRED/,
+        "The bridge must wait for its license terms",
+      );
+      const terms = await invokeTauri<{ id: string; accepted: boolean }>("microsoft_terms");
+      assert.equal(terms.accepted, false);
+      await invokeTauri("microsoft_terms_accept", { id: terms.id });
+      const { result } = await invokeTauriWithChannel<{ version: string }>("management_bridge", version);
       assert.equal(result.version, "1.0", "Microsoft Bridge version command via real IPC must return 1.0");
     }
 

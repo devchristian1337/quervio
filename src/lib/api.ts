@@ -1,8 +1,9 @@
 // Typed wrappers around the Tauri commands in src-tauri/src/explorer.rs.
 // Shapes mirror quervio-core's serde output.
-import { invoke, type Channel } from "@tauri-apps/api/core";
+import type { Channel } from "@tauri-apps/api/core";
 import type { ExecutionEvent, Outcome } from "@/lib/execution";
 import type { FormatStyle, LaidOut } from "@/lib/format-sql";
+import { invoke } from "@/lib/invoke";
 
 export type SortDirection = "ascending" | "descending";
 

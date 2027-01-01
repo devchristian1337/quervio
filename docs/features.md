@@ -82,8 +82,8 @@ or database. Query tabs keep their dedicated Rust sessions.
 
 - The query toolbar selects estimated/actual plans and SQLCMD mode. Plans support
   `.sqlplan` files, operator properties, warnings, estimated/actual rows and zoom.
-- IntelliSense uses SQL Tools Service, with catalog completion and snippets as a
-  fallback. Templates can be edited, imported and exported. Metadata is invalidated
+- IntelliSense uses SQL Tools Service, once you download it, with catalog completion
+  and snippets as a fallback. Templates can be edited, imported and exported. Metadata is invalidated
   after schema operations and Object Explorer refreshes.
 - SQLCMD expands variables/includes before confirmation and retains source file
   and line information. Reading include files requires separate consent before
@@ -126,7 +126,7 @@ or database. Query tabs keep their dedicated Rust sessions.
   source preview, conversion checks and one destination transaction. Quervio CSV
   exports use `\N` for NULL and escape leading backslashes; enable the corresponding
   import option when reading those exports.
-- DacFx handles `.dacpac`/`.bacpac`; SMO scripts structure/data and dependencies.
+- DacFx 170.2.70 handles `.dacpac`/`.bacpac`; SMO scripts structure/data and dependencies.
   DACPAC preview and publish hash and load the same immutable byte snapshot;
   publish rejects a snapshot that differs from the approved hash.
   SQL Server Audit, TDE and certificate-backed Always Encrypted have dedicated tools.
@@ -144,11 +144,23 @@ an Azure SQL resource ID and a suitably authorized Entra identity.
 The core SQL editor remains Rust/TDS. Advanced Microsoft operations use an optional
 local, self-contained .NET 10 helper. The Linux packages and the Windows installer
 include it; to build it see [Microsoft bridge](../CONTRIBUTING.md#microsoft-bridge).
-**Tools → Microsoft Components** can also select an existing
-published helper and install the pinned official SQL Tools Service distribution;
-its archive is checked against SHA-256 before extraction. Credentials and Entra
+**Tools → Microsoft Components** can also select an existing published helper.
+Credentials and Entra
 tokens are passed over standard input, never process arguments. Entra token caching
 uses the Windows-protected Azure Identity cache.
+
+Some of its components are under Microsoft's own license terms. The first tool or
+Microsoft Entra sign-in that needs the helper shows them, and the helper does not
+start until you accept them. Everything else works without accepting. A later
+version asks again only if the terms change.
+
+SQL Tools Service is not in the packages, because it contains components that
+Quervio may not distribute ([third-party notices](../THIRD_PARTY_NOTICES.md)). The
+first time the editor could use it, Quervio offers the download, about 90 MB from
+Microsoft's release on GitHub, at a fixed version and checked against its SHA-256
+before extraction. It starts only if you choose it, there or in **Tools → Microsoft
+Components**. Without it, the editor keeps catalog completion and snippets, and
+loses semantic suggestions, hover, parameter help and error checking.
 
 Migrating existing Always Encrypted columns additionally requires Microsoft's
 `SqlServer` PowerShell module, version 22 or later. The helper reports the missing

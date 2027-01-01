@@ -319,6 +319,8 @@ pub fn management_bridge_prepare(
     database: Option<String>,
     request: BridgeRequest,
 ) -> CommandResult<serde_json::Value> {
+    // Before the preview: accepting them later would leave it half used.
+    crate::terms::require(explorer.data_dir())?;
     let connection = explorer.connection(&id)?;
     let snapshot = serde_json::to_value(&connection).map_err(message)?;
     let token = uuid::Uuid::new_v4().to_string();
@@ -426,6 +428,9 @@ pub async fn management_component_select(
     Ok(())
 }
 
+/// About 90 MB: fifteen minutes are enough at 1 Mbit/s.
+const LANGUAGE_INSTALL_LIMIT: Duration = Duration::from_secs(900);
+
 #[tauri::command]
 pub async fn management_install_language(
     app: tauri::AppHandle,
@@ -490,7 +495,7 @@ pub async fn management_install_language(
         .id()
         .ok_or("SQL Tools Service installer process ID is missing.")?;
     let _registration = crate::processes::Registration::new(pid);
-    let result = match tokio::time::timeout(Duration::from_secs(180), child.wait_with_output()).await
+    let result = match tokio::time::timeout(LANGUAGE_INSTALL_LIMIT, child.wait_with_output()).await
     {
         Ok(output) => output.map_err(message)?,
         Err(_) => {

@@ -348,3 +348,65 @@ test("a preview that finishes after its tool was closed is discarded with its Se
   await page.evaluate(() => (window as unknown as HeldWindow).held[0]());
   await expect.poll(() => page.evaluate(() => (window as unknown as HeldWindow).discarded.length)).toBe(1);
 });
+
+test("the Microsoft bridge runs only after its terms are accepted", async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as unknown as HeldWindow & { accepted: boolean; ran: number };
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.ran = 0;
+    w.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === "microsoft_terms_accept") w.accepted = true;
+      if (command !== "management_bridge") return invoke(command, args);
+      if (!w.accepted) return Promise.reject("MICROSOFT_TERMS_REQUIRED: Accept the terms first.");
+      w.ran++;
+      return invoke(command, args);
+    };
+  });
+  const ran = () => page.evaluate(() => (window as unknown as { ran: number }).ran);
+  await openTool(page, "transfer");
+  await page.getByRole("tab", { name: "Extract .dacpac", exact: true }).click();
+  await page.getByRole("textbox", { name: "Local file path", exact: true }).fill("C:\\test\\app.dacpac");
+  const extract = page.getByRole("button", { name: "Extract schema package", exact: true });
+  await extract.click();
+  const dialog = page.getByRole("dialog", { name: "Terms of the Microsoft components" });
+  await expect(dialog.getByText("MICROSOFT SOFTWARE LICENSE TERMS")).toBeVisible();
+  await dialog.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(page.getByText("Accept the terms first.", { exact: true })).toBeVisible();
+  expect(await ran()).toBe(0);
+
+  await extract.click();
+  await dialog.getByRole("button", { name: "Accept terms", exact: true }).click();
+  await expect(page.getByText("No Microsoft operation was executed in browser mock mode.")).toBeVisible();
+  expect(await ran()).toBe(1);
+});
+
+test("SQL Tools Service is offered at first use and downloaded only on request", async ({ page }) => {
+  await page.goto("/?mock&offer");
+  await page.evaluate(() => {
+    const w = window as unknown as HeldWindow & { installs: number };
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.installs = 0;
+    w.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === "management_install_language") w.installs++;
+      return invoke(command, args);
+    };
+  });
+  const installs = () => page.evaluate(() => (window as unknown as { installs: number }).installs);
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).click();
+  await page.locator(".monaco-editor").click({ position: { x: 80, y: 12 } });
+  await page.keyboard.type("SELECT ");
+  await page.keyboard.press("Control+Space");
+  const offer = page.getByText("IntelliSense needs SQL Tools Service", { exact: true });
+  await expect(offer).toBeVisible();
+  expect(await installs()).toBe(0);
+  await page.getByRole("button", { name: "Details…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Download SQL Tools Service?" });
+  await expect(dialog).toContainText("github.com/microsoft/sqltoolsservice");
+  expect(await installs()).toBe(0);
+  await dialog.getByRole("button", { name: "Download and install", exact: true }).click();
+  await expect(dialog).toContainText("nothing was downloaded");
+  expect(await installs()).toBe(1);
+  await dialog.getByRole("button", { name: "Don't ask again", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem("quervio.sqltools-offer.v1"))).toBe("declined");
+});
