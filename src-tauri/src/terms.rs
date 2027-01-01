@@ -11,7 +11,7 @@ use tauri::State;
 
 /// How the page recognizes the refusal (src/lib/invoke.ts). What follows is for
 /// the places that only show it.
-pub const REQUIRED: &str = "MICROSOFT_TERMS_REQUIRED: Accept the terms of the Microsoft components first, in Tools > Microsoft Components.";
+pub const REQUIRED: &str = "MICROSOFT_TERMS_REQUIRED: The terms of the Microsoft components were not accepted.";
 
 const TEXTS: &[(&str, &str)] = &[
     ("Terms for the Microsoft components in Quervio", include_str!("../../licenses/microsoft/END_USER_TERMS.txt")),

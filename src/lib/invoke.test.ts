@@ -44,7 +44,7 @@ describe("commands that start the Microsoft bridge", () => {
     const first = invoke("management_bridge");
     await asked();
     useComponents.getState().terms?.resolve(false);
-    await expect(first).rejects.toBe("Accept the terms first.");
+    await expect(first).rejects.toMatch(/not accepted.*Try again/);
     expect(ran).toEqual([]);
 
     const second = invoke("management_bridge");

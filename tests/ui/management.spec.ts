@@ -371,7 +371,7 @@ test("the Microsoft bridge runs only after its terms are accepted", async ({ pag
   const dialog = page.getByRole("dialog", { name: "Terms of the Microsoft components" });
   await expect(dialog.getByText("MICROSOFT SOFTWARE LICENSE TERMS")).toBeVisible();
   await dialog.getByRole("button", { name: "Decline", exact: true }).click();
-  await expect(page.getByText("Accept the terms first.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Try again to read them.")).toBeVisible();
   expect(await ran()).toBe(0);
 
   await extract.click();
