@@ -16,6 +16,10 @@ requests and manual runs (the only way for a branch without a pull request). It 
   management tests of the Rust core. Then the published Linux bridge extracts,
   previews and publishes a `.dacpac`, and exports and imports a `.bacpac`, with
   the data compared, spatial and `hierarchyid` columns included.
+- SQL Server 2022 Developer with Agent, installed on a disposable Windows machine:
+  Windows authentication in the same core suites, in the `.dacpac` and `.bacpac`
+  tools of the Windows bridge, and in the real desktop app, which connects, browses,
+  queries, cancels, commits and rolls back, and creates, runs and deletes an Agent job.
 - Linux x64: the lists and texts in `licenses/` match what the builds contain.
 
 Packaging and the native Linux x64/ARM64 tests remain in the manual
@@ -87,9 +91,10 @@ from this table: update it together with the matrix.
 | SQL Server 2019, SQL authentication | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 15.0.4500.2, Windows x64 client; [report](validation/sql-server-2019-2026-11-06.json) |
 | SQL Server 2022, SQL authentication, new matrix | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 16.0.4305.5, Windows x64 client; [report](validation/sql-server-2022-2026-11-06.json) |
 | SQL Server 2025, SQL authentication | Isolated runner and dedicated CI job | 2026-11-06: 28 tests passed, version 17.0.5035.5, Windows x64 client; [report](validation/sql-server-2025-2026-11-06.json) |
-| SQL Server 2019, 2022 and 2025, SQL authentication, with the bridge's `.dacpac` and `.bacpac` tools | Dedicated CI jobs | 2027-01-01: passed on 15.0.4520.7, 16.0.4335.5 and 17.0.5075.4, Linux x64 client, DacFx 170.2.70 without Microsoft.SqlServer.Types; [run](https://github.com/devchristian1337/quervio/actions/runs/53066087664) |
+| SQL Server 2019, 2022 and 2025, SQL authentication, with the bridge's `.dacpac` and `.bacpac` tools | Dedicated CI jobs | 2027-01-01: passed on 15.0.4520.7, 16.0.4335.5 and 17.0.5075.4, Linux x64 client, DacFx 170.2.70 without Microsoft.SqlServer.Types; [run](https://github.com/devchristian1337/quervio/actions/runs/53068014449) |
 | SQL Server 2012/2014/2016/2017 | Dedicated environment and the manual procedure below | To be verified |
-| SQL Server on Windows, Windows authentication | Windows client and dedicated instance in the test domain | To be verified. Not tested for 0.1.51 either: no instance was available that the test account could open |
+| SQL Server 2022 on Windows, Windows authentication (NTLM), same computer | Dedicated CI job, with a new database and a new Agent job | 2027-01-01: passed on 16.0.1000.6, Windows x64 client: 28 core tests, `.dacpac` and `.bacpac` with the Windows bridge, 7 desktop tests; [run](https://github.com/devchristian1337/quervio/actions/runs/53070875481). The code under test was 0.1.51 |
+| SQL Server on Windows, Windows authentication in a domain (Kerberos, another computer) | Windows client and dedicated instance in the test domain | To be verified |
 | Azure SQL Database, SQL/Entra | Dedicated Azure database and test identity | To be verified |
 | Azure SQL Managed Instance, SQL/Entra | Dedicated Azure instance and test identity | To be verified |
 

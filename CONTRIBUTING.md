@@ -72,7 +72,7 @@ its disposable SQL Server.
 SQL integration tests remain opt-in and use only `QUERVIO_TEST_*` settings. The
 new management tests cover metadata, non-executing estimated plans, untruncated
 plan XML and stopping administrative batches after errors. SQL Server 2012–2025,
-Windows authentication, Azure SQL/Managed Instance, Agent, restore and encryption
+Kerberos, Azure SQL/Managed Instance, restore and encryption
 must be validated on corresponding dedicated environments; compilation and mock
 tests alone are not a compatibility certification.
 

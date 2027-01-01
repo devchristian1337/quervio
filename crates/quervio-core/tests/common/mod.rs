@@ -2,7 +2,7 @@
 //! `docker-compose.yml`.
 #![allow(dead_code)]
 
-use mssql_tds::connection::client_context::ClientContext;
+use mssql_tds::connection::client_context::{ClientContext, TdsAuthenticationMethod};
 use mssql_tds::connection::tds_client::TdsClient;
 use mssql_tds::connection_provider::tds_connection_provider::TdsConnectionProvider;
 use mssql_tds::core::EncryptionSetting;
@@ -25,11 +25,22 @@ pub fn setting(key: &str) -> String {
         .unwrap_or_else(|| panic!("{key} missing from .env"))
 }
 
+/// Whether the tests log in as the Windows user who runs them, on a dedicated
+/// SQL Server on Windows (QUERVIO_TEST_AUTHENTICATION=windows), instead of
+/// with a SQL login.
+pub fn windows_authentication() -> bool {
+    std::env::var("QUERVIO_TEST_AUTHENTICATION").is_ok_and(|kind| kind == "windows")
+}
+
 /// A raw driver client, for setup and for checking the driver itself.
 pub async fn connect() -> TdsClient {
     let mut context = ClientContext::default();
-    context.user_name = setting("QUERVIO_TEST_USER");
-    context.password = setting("QUERVIO_TEST_PASSWORD");
+    if windows_authentication() {
+        context.tds_authentication_method = TdsAuthenticationMethod::SSPI;
+    } else {
+        context.user_name = setting("QUERVIO_TEST_USER");
+        context.password = setting("QUERVIO_TEST_PASSWORD");
+    }
     context.database = "master".into();
     // The test container has a self-signed certificate, so it must be trusted.
     context.encryption_options.mode = EncryptionSetting::Required;
@@ -48,8 +59,12 @@ pub fn saved_connection() -> SavedConnection {
         name: "Docker".into(),
         group: None,
         server: setting("QUERVIO_TEST_SERVER"),
-        authentication: Authentication::Sql {
-            user_name: setting("QUERVIO_TEST_USER"),
+        authentication: if windows_authentication() {
+            Authentication::Windows
+        } else {
+            Authentication::Sql {
+                user_name: setting("QUERVIO_TEST_USER"),
+            }
         },
         default_database: None,
         environment: Environment::Development,
@@ -59,7 +74,7 @@ pub fn saved_connection() -> SavedConnection {
 }
 
 pub fn password() -> Option<String> {
-    Some(setting("QUERVIO_TEST_PASSWORD"))
+    (!windows_authentication()).then(|| setting("QUERVIO_TEST_PASSWORD"))
 }
 
 /// The Compose fixture is SQL Server 2022 unless the isolated matrix overrides it.

@@ -3,7 +3,8 @@
 // tables include spatial and hierarchyid columns, since the packages leave out
 // Microsoft.SqlServer.Types (THIRD_PARTY_NOTICES.md).
 // Only for the disposable container of scripts/test-sql-compatibility.mjs
-// --bridge <published bridge>: the databases it creates go away with it.
+// --bridge <published bridge>, or for the disposable machine of the Windows
+// authentication tests: the databases it creates go away with them.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -13,8 +14,9 @@ import path from "node:path";
 
 const bridge = process.argv[2];
 const { QUERVIO_TEST_SERVER: server, QUERVIO_TEST_USER: userName, QUERVIO_TEST_PASSWORD: password } = process.env;
+const windows = process.env.QUERVIO_TEST_AUTHENTICATION === "windows";
 assert.ok(bridge && existsSync(bridge), "Pass the path of the published bridge.");
-assert.ok(server && userName && password, "Set the QUERVIO_TEST_* variables.");
+assert.ok(server && (windows || (userName && password)), "Set the QUERVIO_TEST_* variables.");
 assert.ok(!existsSync(path.join(path.dirname(bridge), "Microsoft.SqlServer.Types.dll")), "Test the bridge as it is shipped.");
 
 function call(database, action, args) {
@@ -26,11 +28,14 @@ function call(database, action, args) {
     child.on("close", () => {
       const last = output.trim().split("\n").map((line) => JSON.parse(line)).findLast(({ type }) => type !== "progress");
       if (last?.type === "result") resolve(last.value);
-      else reject(new Error(`${action}: ${last?.message ?? "no result"}`.replaceAll(password, "[redacted]")));
+      else {
+        const text = `${action}: ${last?.message ?? "no result"}`;
+        reject(new Error(password ? text.replaceAll(password, "[redacted]") : text));
+      }
     });
     child.stdin.end(`${JSON.stringify({
-      connection: { server, defaultDatabase: database, encrypt: "mandatory", trustServerCertificate: true, authentication: { kind: "sql", userName } },
-      password, action, arguments: args, confirmed: true,
+      connection: { server, defaultDatabase: database, encrypt: "mandatory", trustServerCertificate: true, authentication: windows ? { kind: "windows" } : { kind: "sql", userName } },
+      password: windows ? null : password, action, arguments: args, confirmed: true,
     })}\n`);
   });
 }

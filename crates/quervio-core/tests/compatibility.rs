@@ -31,7 +31,12 @@ async fn records_the_actual_server_version_and_authentication() {
             Some(expected.as_str())
         );
     }
-    assert_eq!(row[4].as_deref(), Some("SQL"));
+    let scheme = row[4].as_deref().unwrap_or_default();
+    if common::windows_authentication() {
+        assert!(matches!(scheme, "NTLM" | "KERBEROS"), "{scheme}");
+    } else {
+        assert_eq!(scheme, "SQL");
+    }
     if let Ok(path) = std::env::var("QUERVIO_TEST_REPORT") {
         let server: serde_json::Map<String, serde_json::Value> = info
             .columns

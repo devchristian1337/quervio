@@ -148,6 +148,66 @@ jobs:
           path: target/sql-compatibility/
           if-no-files-found: ignore
 
+  windows-authentication:
+    name: Windows authentication (SQL Server 2022 on Windows)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Dedicated SQL Server with Agent
+        run: ./scripts/setup-ci-sql-server.ps1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Install pnpm
+        run: npm install --global --no-audit --no-fund --no-update-notifier pnpm@10.22.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Windows script shell
+        run: '"npm_config_script_shell=$((Get-Command pwsh -ErrorAction Stop).Source)" >> $env:GITHUB_ENV'
+      - name: Rust toolchain
+        run: rustup update stable --no-self-update
+      # Compiled dependencies only: Quervio's own crates are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Without the tests of SQL logins and of a machine with no local instance.
+      - name: Core integration tests
+        env:
+          QUERVIO_TEST_AUTHENTICATION: windows
+          QUERVIO_TEST_SERVER: localhost
+          QUERVIO_TEST_EXPECTED_MAJOR: '16'
+          QUERVIO_TEST_REPORT: ${{ github.workspace }}/target/e2e-desktop-results/server.json
+        run: |
+          New-Item -ItemType Directory -Force target/e2e-desktop-results | Out-Null
+          cargo test --locked -p quervio-core --test compatibility --test driver --test catalog --test execution --test management -- --ignored --skip wrong_password_is_a_clear_error --skip sql_login_without_a_password --skip bare_localhost_without_a_local_instance
+      - name: Microsoft bridge, .dacpac and .bacpac
+        env:
+          QUERVIO_TEST_AUTHENTICATION: windows
+          QUERVIO_TEST_SERVER: localhost
+        run: |
+          ./scripts/build-microsoft.ps1
+          node scripts/test-bridge-packages.mjs src-tauri/resources/microsoft/Quervio.MicrosoftBridge.exe
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version 2.1.0 --locked
+      - name: Build frontend and test-profile desktop binary
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features "test-profile,tauri/custom-protocol"
+      - name: Desktop application
+        env:
+          QUERVIO_E2E_WINDOWS_SQL_SERVER: localhost
+        run: node scripts/run-desktop-e2e.mjs --skip-build --spec tests/e2e/windows-authentication.e2e.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-authentication
+          path: target/e2e-desktop-results/
+          if-no-files-found: ignore
+
   desktop-e2e:
     name: Desktop E2E WebdriverIO (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

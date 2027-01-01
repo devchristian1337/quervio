@@ -218,6 +218,7 @@ try {
   delete env.QUERVIO_TEST_SERVER;
   delete env.QUERVIO_TEST_USER;
   delete env.QUERVIO_TEST_PASSWORD;
+  delete env.QUERVIO_TEST_AUTHENTICATION;
   if (isWindows) {
     // The tauri service fetches msedgedriver with Windows PowerShell. Started
     // from PowerShell 7, as in CI, it would inherit 7's module path and load

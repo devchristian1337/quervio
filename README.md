@@ -71,12 +71,12 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 
 **Windows installer.** It is not code-signed, so Windows can warn about an unknown publisher.
 
-**Tested SQL Server versions.** 2019 (15.0.4520.7), 2022 (16.0.4335.5) and 2025 (17.0.5075.4): Developer editions in Linux containers, with SQL authentication. These tests cover connecting, browsing, running queries, `.dacpac` and `.bacpac` packages and part of the management code, not every tool. Details in [compatibility](docs/compatibility.md).
+**Tested SQL Server versions.** 2019 (15.0.4520.7), 2022 (16.0.4335.5) and 2025 (17.0.5075.4): Developer editions in Linux containers, with SQL authentication. These tests cover connecting, browsing, running queries, `.dacpac` and `.bacpac` packages and part of the management code, not every tool. Windows authentication was tested on SQL Server 2022 on Windows (16.0.1000.6), on the same computer, including SQL Server Agent jobs. Details in [compatibility](docs/compatibility.md).
 
 **Not tested:**
 
 - SQL Server 2012, 2014, 2016 and 2017
-- SQL Server on Windows with Windows authentication
+- Windows authentication in a domain, with Kerberos or from another computer
 - Azure SQL Database and Azure SQL Managed Instance, with SQL or Microsoft Entra sign-in
 - On Linux: Kerberos, Microsoft Entra, specific ODBC drivers, and distributions other than the Ubuntu used for builds and tests
 - On Wayland: desktops other than GNOME, real GPUs and more than one monitor
