@@ -17,8 +17,12 @@
       "mkdir -p /app/lib /app/share/icons",
       "cp -a usr/lib/Quervio /app/lib/Quervio",
       "cp -a usr/share/icons/. /app/share/icons/",
-      "install -Dm644 usr/share/applications/Quervio.desktop /app/share/applications/com.quervio.app.desktop"
+      "install -Dm644 usr/share/applications/Quervio.desktop /app/share/applications/com.quervio.app.desktop",
+      "install -Dm644 com.quervio.app.metainfo.xml /app/share/metainfo/com.quervio.app.metainfo.xml"
     ],
-    "sources": [{ "type": "dir", "path": "payload" }]
+    "sources": [
+      { "type": "dir", "path": "payload" },
+      { "type": "file", "path": "com.quervio.app.metainfo.xml" }
+    ]
   }]
 }

@@ -2,6 +2,8 @@
 
 An open-source SQL Server client for Linux and Windows, laid out like SSMS and built with Rust and Tauri. SSMS runs only on Windows; Quervio runs natively on Linux too.
 
+**[Website](https://quervio.vercel.app/)** · [SSMS for Linux: what to use instead](https://quervio.vercel.app/ssms-alternative-linux) · [Changelog](https://quervio.vercel.app/changelog)
+
 ![Connecting to a server, writing a query with autocomplete, running it and opening its execution plan](docs/media/quervio-demo.gif)
 
 ## Download
@@ -59,6 +61,8 @@ The pictures use a made-up demo database.
 
 SSMS remains the tool Microsoft recommends for [full administration][ads]. If you already work in VS Code and do not need Agent jobs, the extension may be enough. Checked against Microsoft's documentation on 31 December 2026.
 
+For DBeaver and Jam SQL Studio too, see the [Azure Data Studio alternatives for Linux](https://quervio.vercel.app/azure-data-studio-alternative-linux).
+
 [ssms-windows]: https://learn.microsoft.com/sql/linux/sql-server-linux-management-overview
 [ssms-plan]: https://learn.microsoft.com/sql/relational-databases/performance/display-the-estimated-execution-plan
 [ssms-backup]: https://learn.microsoft.com/sql/relational-databases/backup-restore/quickstart-backup-restore-database
@@ -95,6 +99,7 @@ SSMS remains the tool Microsoft recommends for [full administration][ads]. If yo
 
 ## Documentation
 
+- Guides on the website: [SQL Server Agent jobs from Linux](https://quervio.vercel.app/sql-server-agent-jobs-linux), [restore a .bak file](https://quervio.vercel.app/restore-bak-sql-server-linux), [open a .sqlplan file](https://quervio.vercel.app/open-sqlplan-linux)
 - [How Quervio works](docs/features.md): tabs, recovery, management tools, Microsoft components
 - [Linux: packages, requirements, builds](docs/linux.md)
 - [Compatibility and test evidence](docs/compatibility.md)

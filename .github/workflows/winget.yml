@@ -30,9 +30,10 @@ jobs:
           release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ inputs.release_tag || github.event.release.tag_name }}
           token: ${{ secrets.WINGET_TOKEN }}
 
-      # komac copies License from the previous manifest and has no option to set it:
-      # this writes the repository's license in the pull request, if it differs.
-      - name: Align the license in the pull request
+      # komac copies these fields from the previous manifest and has no option to set
+      # them: this writes the repository's license, the site and the descriptions in
+      # the pull request, if they differ.
+      - name: Align the license, site and descriptions in the pull request
         env:
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
           PR_URL: ${{ steps.submit.outputs.pr-url }}
@@ -49,12 +50,27 @@ jobs:
           manifest="repos/$fork/contents/manifests/d/devchristian1337/Quervio/${RELEASE_TAG#v}/devchristian1337.Quervio.locale.en-US.yaml"
           current=$(gh api -X GET "$manifest" -f ref="$branch")
           jq -r .content <<< "$current" | base64 -d > before.yaml
-          sed -E "s/^License: [^\r]*/License: $license/" before.yaml > after.yaml
-          grep -q "^License: $license" after.yaml
+          # Replaces the value of a top-level key, with the lines it may continue on.
+          set_field() {
+            KEY="$1" VALUE="$2" awk '
+              index($0, ENVIRON["KEY"] ": ") == 1 {
+                print ENVIRON["KEY"] ": " ENVIRON["VALUE"] (/\r$/ ? "\r" : ""); skip = 1; found = 1; next
+              }
+              skip && /^([ \t]|\r?$)/ { next }
+              { skip = 0; print }
+              END { exit !found }
+            ' after.yaml > field.yaml
+            mv field.yaml after.yaml
+          }
+          cp before.yaml after.yaml
+          set_field License "$license"
+          set_field PackageUrl https://quervio.vercel.app/
+          set_field ShortDescription 'Open-source SQL Server client'
+          set_field Description 'An open-source SQL Server client for Windows 11 and Linux, laid out like SSMS. Run queries, read execution plans, and manage SQL Server Agent jobs, backups and restores. Quervio updates itself after installation.'
           if cmp -s before.yaml after.yaml; then
-            echo "The manifest already declares $license."
+            echo "The manifest is already aligned."
             exit 0
           fi
           gh api -X PUT "$manifest" -f branch="$branch" -f sha="$(jq -r .sha <<< "$current")" \
-            -f message="Set the license to $license" -f content="$(base64 -w0 after.yaml)" --silent
-          echo "License set to $license in $PR_URL"
+            -f message="Align the license, site and descriptions" -f content="$(base64 -w0 after.yaml)" --silent
+          echo "Manifest aligned in $PR_URL"

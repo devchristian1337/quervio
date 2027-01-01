@@ -16,7 +16,7 @@ test -f "$package"
 work="$(mktemp -d "$target/quervio-flatpak-XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 dpkg-deb --extract "$package" "$work/payload"
-cp packaging/linux/com.quervio.app.json "$work/com.quervio.app.json"
+cp packaging/linux/com.quervio.app.json packaging/linux/com.quervio.app.metainfo.xml "$work/"
 mkdir -p "$target/flatpak"
 flatpak-builder --user --force-clean --state-dir="$target/flatpak/state" --repo="$target/flatpak/repo" \
   "$work/build" "$work/com.quervio.app.json"
