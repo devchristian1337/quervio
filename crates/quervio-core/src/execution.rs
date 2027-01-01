@@ -225,7 +225,10 @@ impl Session {
                         }
                         Ok(StatementResult::Rows) => {
                             let is_plan = is_plan_result(
-                                self.client.get_metadata().iter().map(|c| c.column_name.as_str()),
+                                self.client
+                                    .get_metadata()
+                                    .iter()
+                                    .map(|c| c.column_name.as_str()),
                             );
                             if is_plan {
                                 loop {
@@ -570,7 +573,9 @@ mod tests {
 
     #[test]
     fn only_the_showplan_xml_column_is_a_plan() {
-        assert!(is_plan_result(["Microsoft SQL Server 2005 XML Showplan"].into_iter()));
+        assert!(is_plan_result(
+            ["Microsoft SQL Server 2005 XML Showplan"].into_iter()
+        ));
         assert!(!is_plan_result(["ShowplanFlag", "Id"].into_iter()));
         assert!(!is_plan_result(["Showplan"].into_iter()));
         assert!(!is_plan_result(

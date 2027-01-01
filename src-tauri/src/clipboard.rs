@@ -3,7 +3,7 @@
 //! On Linux it is GTK's clipboard, the one the window itself uses. The
 //! clipboard plugin speaks X11 there, or a Wayland protocol GNOME lacks: in a
 //! Wayland session it fails wherever XWayland is missing, as in the Flatpak.
-use crate::explorer::{message, CommandResult};
+use crate::explorer::{CommandResult, message};
 
 #[tauri::command]
 pub async fn clipboard_write(app: tauri::AppHandle, text: String) -> CommandResult<()> {

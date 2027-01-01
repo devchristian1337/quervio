@@ -9,19 +9,30 @@ pub const BRIDGE: &str = if cfg!(windows) {
 };
 
 pub const SQLTOOLS: &[&str] = if cfg!(windows) {
-    &["MicrosoftSqlToolsServiceLayer.exe", "Microsoft.SqlTools.ServiceLayer.exe"]
+    &[
+        "MicrosoftSqlToolsServiceLayer.exe",
+        "Microsoft.SqlTools.ServiceLayer.exe",
+    ]
 } else {
-    &["MicrosoftSqlToolsServiceLayer", "Microsoft.SqlTools.ServiceLayer"]
+    &[
+        "MicrosoftSqlToolsServiceLayer",
+        "Microsoft.SqlTools.ServiceLayer",
+    ]
 };
 
 pub fn microsoft_resources() -> &'static str {
-    if cfg!(target_os = "linux") { "resources/linux/microsoft" } else { "resources/microsoft" }
+    if cfg!(target_os = "linux") {
+        "resources/linux/microsoft"
+    } else {
+        "resources/microsoft"
+    }
 }
 
 pub fn local_shell(text: &str) -> tokio::process::Command {
     #[cfg(windows)]
     let mut command = {
-        let root = std::env::var_os("SystemRoot").map(PathBuf::from)
+        let root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
             .unwrap_or_else(|| r"C:\Windows".into());
         // cmd.exe parses its own command line and misreads argv[0] when it
         // contains a forward slash. Build the path with native separators.
@@ -30,7 +41,9 @@ pub fn local_shell(text: &str) -> tokio::process::Command {
         // text would be quoted for CommandLineToArgvW and every `"` would
         // become `\"`, which cmd.exe does not undo. With /S it removes only
         // the outer quotes added here and runs the rest exactly as written.
-        command.args(["/D", "/S", "/C"]).raw_arg(format!("\"{text}\""));
+        command
+            .args(["/D", "/S", "/C"])
+            .raw_arg(format!("\"{text}\""));
         command
     };
     #[cfg(not(windows))]
@@ -66,13 +79,18 @@ pub fn system_command(program: &str) -> tokio::process::Command {
 
 /// The folders of a list outside the package; None when all of them are.
 #[cfg(not(windows))]
-fn without_package(value: &std::ffi::OsStr, package: &std::path::Path) -> Option<std::ffi::OsString> {
+fn without_package(
+    value: &std::ffi::OsStr,
+    package: &std::path::Path,
+) -> Option<std::ffi::OsString> {
     let folders: Vec<_> = std::env::split_paths(value).collect();
     if !folders.iter().any(|folder| folder.starts_with(package)) {
         return None;
     }
     // An empty entry would mean the current folder, which is in the package.
-    let outside = folders.iter().filter(|folder| !folder.as_os_str().is_empty() && !folder.starts_with(package));
+    let outside = folders
+        .iter()
+        .filter(|folder| !folder.as_os_str().is_empty() && !folder.starts_with(package));
     std::env::join_paths(outside).ok()
 }
 
@@ -114,11 +132,23 @@ mod tests {
     #[test]
     fn system_programs_do_not_get_the_folders_of_the_package() {
         let rest = |value: &str| super::without_package(value.as_ref(), "/tmp/.mount_Q".as_ref());
-        assert_eq!(rest("/tmp/.mount_Q/usr/lib/:/tmp/.mount_Q//lib64:"), Some("".into()));
-        assert_eq!(rest("/tmp/.mount_Q/usr/lib:/opt/oracle/lib:"), Some("/opt/oracle/lib".into()));
+        assert_eq!(
+            rest("/tmp/.mount_Q/usr/lib/:/tmp/.mount_Q//lib64:"),
+            Some("".into())
+        );
+        assert_eq!(
+            rest("/tmp/.mount_Q/usr/lib:/opt/oracle/lib:"),
+            Some("/opt/oracle/lib".into())
+        );
         assert_eq!(rest("/tmp/.mount_Q"), Some("".into()));
         // Whatever does not name the package stays as it is.
-        for value in ["/usr/bin:/bin", "/tmp/.mount_Quervio/usr/lib", "Adwaita:dark", "https://proxy:8080", ""] {
+        for value in [
+            "/usr/bin:/bin",
+            "/tmp/.mount_Quervio/usr/lib",
+            "Adwaita:dark",
+            "https://proxy:8080",
+            "",
+        ] {
             assert_eq!(rest(value), None, "{value}");
         }
     }
@@ -135,16 +165,33 @@ mod tests {
 
     #[tokio::test]
     async fn local_shell_executes_and_reports_failure() {
-        let result = super::local_shell("echo quervio-shell").output().await.unwrap();
-        assert!(result.status.success(), "status={} stderr={}", result.status, String::from_utf8_lossy(&result.stderr));
+        let result = super::local_shell("echo quervio-shell")
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "status={} stderr={}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert!(String::from_utf8_lossy(&result.stdout).contains("quervio-shell"));
-        assert!(!super::local_shell("exit 7").status().await.unwrap().success());
+        assert!(
+            !super::local_shell("exit 7")
+                .status()
+                .await
+                .unwrap()
+                .success()
+        );
     }
 
     #[tokio::test]
     async fn local_shell_runs_quotes_as_written() {
         // The previewed SQLCMD `!!` text is what runs: quotes stay quotes.
-        let result = super::local_shell(r#"echo "quervio shell""#).output().await.unwrap();
+        let result = super::local_shell(r#"echo "quervio shell""#)
+            .output()
+            .await
+            .unwrap();
         assert!(result.status.success());
         let text = String::from_utf8_lossy(&result.stdout);
         assert!(!text.contains('\\'), "{text}");

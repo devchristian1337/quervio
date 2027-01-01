@@ -23,9 +23,16 @@ async fn run(session: &mut Session, name: &str, runs: usize, script: &str) {
         let results = SharedResults::default();
         let started = Instant::now();
         let limits = ResultLimits::default();
-        session.execute(script, 0, &CancelToken::new(), &results, limits, |_| {}).await;
+        session
+            .execute(script, 0, &CancelToken::new(), &results, limits, |_| {})
+            .await;
         times.push(started.elapsed().as_secs_f64() * 1000.0);
-        rows = results.read().unwrap().iter().map(|set| set.row_count()).sum();
+        rows = results
+            .read()
+            .unwrap()
+            .iter()
+            .map(|set| set.row_count())
+            .sum();
     }
     report(&format!("{name} ({rows} rows)"), times);
 }
@@ -46,7 +53,13 @@ async fn main() {
     let mut session = open().await.expect("login");
     run(&mut session, "SELECT 1", 50, "SELECT 1").await;
     let source = "sys.all_columns a CROSS JOIN sys.all_columns b";
-    run(&mut session, "ints", 3, &format!("SELECT TOP (1000000) a.object_id, b.column_id, a.max_length FROM {source}")).await;
+    run(
+        &mut session,
+        "ints",
+        3,
+        &format!("SELECT TOP (1000000) a.object_id, b.column_id, a.max_length FROM {source}"),
+    )
+    .await;
     run(&mut session, "mixed", 3, &format!(
         "SELECT TOP (1000000) a.object_id, a.name, b.name, CAST(a.max_length * 1.25 AS decimal(18,4)), SYSDATETIME(), NEWID(), CASE WHEN b.column_id % 5 = 0 THEN NULL ELSE N'Ordinary note, with a comma' END FROM {source}"
     )).await;
@@ -55,7 +68,10 @@ async fn main() {
     let mut count = 0;
     for _ in 0..10 {
         let started = Instant::now();
-        count = quervio_core::catalog::databases(&mut session).await.expect("databases").len();
+        count = quervio_core::catalog::databases(&mut session)
+            .await
+            .expect("databases")
+            .len();
         times.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     report(&format!("catalog: databases ({count})"), times);

@@ -113,7 +113,10 @@ impl LanguageState {
         if fatal {
             // Restarted on the next request, unless another tab already did.
             let mut slot = self.client.lock().await;
-            if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, client)) {
+            if slot
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, client))
+            {
                 *slot = None;
             }
         }
@@ -410,10 +413,9 @@ impl Client {
         // preserving per-URI serialization for queued requests.
         {
             let mut docs = self.documents.lock().unwrap();
-            if docs
-                .get(uri)
-                .is_some_and(|entry| Arc::ptr_eq(entry, &document_arc) && Arc::strong_count(entry) == 2)
-            {
+            if docs.get(uri).is_some_and(|entry| {
+                Arc::ptr_eq(entry, &document_arc) && Arc::strong_count(entry) == 2
+            }) {
                 docs.remove(uri);
             }
         }
@@ -504,7 +506,9 @@ impl Client {
         let complete = self
             .event(uri, "connection/complete", Duration::from_secs(20))
             .await
-            .ok_or_else(|| ServiceError::Fatal("SQL Tools Service did not finish connecting.".into()))?;
+            .ok_or_else(|| {
+                ServiceError::Fatal("SQL Tools Service did not finish connecting.".into())
+            })?;
         match complete["params"]["errorMessage"].as_str() {
             Some(error) if !error.is_empty() => Err(ServiceError::Request(error.to_string())),
             _ => Ok(()),
@@ -524,7 +528,11 @@ impl Client {
                 document.text = Some(text);
                 // Before its first binding the service answers every request empty.
                 let _ = self
-                    .event(uri, "textDocument/intelliSenseReady", Duration::from_secs(10))
+                    .event(
+                        uri,
+                        "textDocument/intelliSenseReady",
+                        Duration::from_secs(10),
+                    )
                     .await;
             }
             Some(old) if *old == text => {}
@@ -574,12 +582,27 @@ pub async fn language_request(
             Some(client) => client.clone(),
             None => {
                 let path=service_path(&app).ok_or("SQL Tools Service is not configured. Open Tools > Components to select the official service executable.")?;
-                let app=app.clone();
-                let emit:OnDiagnostics=Arc::new(move|uri,diagnostics|{if let Some(tab)=tab_of(uri) {let _=app.emit("language-diagnostics",json!({"tabId":tab,"diagnostics":diagnostics}));}});
-                let client = match tokio::time::timeout(Duration::from_secs(25), Client::open(path, emit)).await {
-                    Ok(opened) => Arc::new(opened?),
-                    Err(_) => return Err("SQL Tools Service timed out; it will restart on the next request.".into()),
-                };
+                let app = app.clone();
+                let emit: OnDiagnostics = Arc::new(move |uri, diagnostics| {
+                    if let Some(tab) = tab_of(uri) {
+                        let _ = app.emit(
+                            "language-diagnostics",
+                            json!({"tabId":tab,"diagnostics":diagnostics}),
+                        );
+                    }
+                });
+                let client =
+                    match tokio::time::timeout(Duration::from_secs(25), Client::open(path, emit))
+                        .await
+                    {
+                        Ok(opened) => Arc::new(opened?),
+                        Err(_) => {
+                            return Err(
+                                "SQL Tools Service timed out; it will restart on the next request."
+                                    .into(),
+                            );
+                        }
+                    };
                 *slot = Some(client.clone());
                 client
             }
@@ -630,13 +653,17 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires SQL Tools Service and the Docker SQL Server"]
     async fn edits_reach_the_service_and_diagnostics_follow() {
-        let path = PathBuf::from(std::env::var_os("QUERVIO_SQLTOOLS_SERVICE").expect("QUERVIO_SQLTOOLS_SERVICE"));
+        let path = PathBuf::from(
+            std::env::var_os("QUERVIO_SQLTOOLS_SERVICE").expect("QUERVIO_SQLTOOLS_SERVICE"),
+        );
         let env = |key: &str| std::env::var(key).unwrap_or_else(|_| panic!("{key} is not set"));
         let (sender, mut published) = tokio::sync::mpsc::unbounded_channel::<Value>();
         let on_diagnostics: OnDiagnostics = Arc::new(move |_, d| {
             let _ = sender.send(d.clone());
         });
-        let client = Client::open(path, on_diagnostics).await.expect("start the service");
+        let client = Client::open(path, on_diagnostics)
+            .await
+            .expect("start the service");
         let uri = "file:///quervio/test.sql";
         let document = client.document(uri);
         let mut document = document.lock().await;
@@ -644,10 +671,23 @@ mod tests {
             .connect(&mut document, uri, json!({"server":env("QUERVIO_TEST_SERVER"),"database":"master","authenticationType":"SqlLogin","user":env("QUERVIO_TEST_USER"),"password":env("QUERVIO_TEST_PASSWORD"),"encrypt":"Mandatory","trustServerCertificate":true}))
             .await
             .expect("connect");
-        client.sync(&mut document, uri, "SELECT 1;\nSELECT NoSuchColumn FROM sys.objects;".into()).await.unwrap();
-        client.sync(&mut document, uri, "SELECT * FROM sys.".into()).await.unwrap();
+        client
+            .sync(
+                &mut document,
+                uri,
+                "SELECT 1;\nSELECT NoSuchColumn FROM sys.objects;".into(),
+            )
+            .await
+            .unwrap();
+        client
+            .sync(&mut document, uri, "SELECT * FROM sys.".into())
+            .await
+            .unwrap();
         let completion = client
-            .request("textDocument/completion", json!({"textDocument":{"uri":uri},"position":{"line":0,"character":18}}))
+            .request(
+                "textDocument/completion",
+                json!({"textDocument":{"uri":uri},"position":{"line":0,"character":18}}),
+            )
             .await
             .unwrap();
         let labels: Vec<String> = completion
@@ -656,11 +696,19 @@ mod tests {
             .iter()
             .map(|i| i["label"].as_str().unwrap_or_default().to_owned())
             .collect();
-        assert!(labels.iter().any(|l| l == "objects"), "completion after sys.: {labels:?}");
+        assert!(
+            labels.iter().any(|l| l == "objects"),
+            "completion after sys.: {labels:?}"
+        );
         let edited = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let d = published.recv().await.unwrap();
-                let messages: Vec<&str> = d.as_array().unwrap().iter().filter_map(|d| d["message"].as_str()).collect();
+                let messages: Vec<&str> = d
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|d| d["message"].as_str())
+                    .collect();
                 if !messages.is_empty() && messages.iter().all(|m| !m.contains("NoSuchColumn")) {
                     return messages.join(" | ");
                 }
@@ -703,20 +751,35 @@ mod tests {
                     let id = msg.get("id").cloned();
                     match method {
                         "initialize" => {
-                            send_frame(&mut writer, &json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{}}})).await;
+                            send_frame(
+                                &mut writer,
+                                &json!({"jsonrpc":"2.0","id":id,"result":{"capabilities":{}}}),
+                            )
+                            .await;
                         }
                         "connection/connect" => {
                             let uri = msg["params"]["ownerUri"].as_str().unwrap_or("").to_owned();
-                            send_frame(&mut writer, &json!({"jsonrpc":"2.0","id":id,"result":true})).await;
+                            send_frame(
+                                &mut writer,
+                                &json!({"jsonrpc":"2.0","id":id,"result":true}),
+                            )
+                            .await;
                             send_frame(&mut writer, &json!({"jsonrpc":"2.0","method":"connection/complete","params":{"ownerUri":uri,"errorMessage":""}})).await;
                         }
                         "connection/disconnect" => {
                             if !hang_disconnect {
-                                send_frame(&mut writer, &json!({"jsonrpc":"2.0","id":id,"result":true})).await;
+                                send_frame(
+                                    &mut writer,
+                                    &json!({"jsonrpc":"2.0","id":id,"result":true}),
+                                )
+                                .await;
                             }
                         }
                         "textDocument/didOpen" => {
-                            let uri = msg["params"]["textDocument"]["uri"].as_str().unwrap_or("").to_owned();
+                            let uri = msg["params"]["textDocument"]["uri"]
+                                .as_str()
+                                .unwrap_or("")
+                                .to_owned();
                             send_frame(&mut writer, &json!({"jsonrpc":"2.0","method":"textDocument/intelliSenseReady","params":{"ownerUri":uri}})).await;
                         }
                         "textDocument/didChange" => {
@@ -727,7 +790,11 @@ mod tests {
                             }
                         }
                         "textDocument/hover" => {
-                            send_frame(&mut writer, &json!({"jsonrpc":"2.0","id":id,"result":null})).await;
+                            send_frame(
+                                &mut writer,
+                                &json!({"jsonrpc":"2.0","id":id,"result":null}),
+                            )
+                            .await;
                         }
                         _ => {}
                     }
@@ -765,7 +832,10 @@ mod tests {
         let (client, _) = spawn_mock_client(false, true).await;
         let timed_out = tokio::time::timeout(
             Duration::from_millis(50),
-            client.request("connection/disconnect", json!({"ownerUri":"file:///quervio/t.sql"})),
+            client.request(
+                "connection/disconnect",
+                json!({"ownerUri":"file:///quervio/t.sql"}),
+            ),
         )
         .await;
         assert!(timed_out.is_err());
@@ -779,7 +849,10 @@ mod tests {
         {
             let doc = client.document(uri);
             let mut doc = doc.lock().await;
-            client.connect(&mut doc, uri, json!({"server":"s"})).await.unwrap();
+            client
+                .connect(&mut doc, uri, json!({"server":"s"}))
+                .await
+                .unwrap();
             doc.context = Some("c\ndb\n1".into());
             client.sync(&mut doc, uri, "SELECT 1".into()).await.unwrap();
         }
@@ -792,10 +865,19 @@ mod tests {
             let mut doc = queued.lock().await;
             assert!(doc.text.is_none());
             assert!(doc.context.is_none());
-            client.connect(&mut doc, uri, json!({"server":"s"})).await.unwrap();
+            client
+                .connect(&mut doc, uri, json!({"server":"s"}))
+                .await
+                .unwrap();
             doc.context = Some("c\ndb\n1".into());
             client.sync(&mut doc, uri, "SELECT 2".into()).await.unwrap();
-            let _ = client.request("textDocument/hover", json!({"textDocument":{"uri":uri},"position":{"line":0,"character":0}})).await.unwrap();
+            let _ = client
+                .request(
+                    "textDocument/hover",
+                    json!({"textDocument":{"uri":uri},"position":{"line":0,"character":0}}),
+                )
+                .await
+                .unwrap();
         }
         drop(queued);
         // With no queued references left, closing removes the entry from the map.
@@ -803,7 +885,10 @@ mod tests {
         assert!(!client.documents.lock().unwrap().contains_key(uri));
 
         let seq = methods.lock().unwrap().clone();
-        let first_disconnect = seq.iter().position(|m| m == "connection/disconnect").unwrap();
+        let first_disconnect = seq
+            .iter()
+            .position(|m| m == "connection/disconnect")
+            .unwrap();
         let after = &seq[first_disconnect + 1..];
         assert!(after.contains(&"connection/connect".to_string()));
         assert!(after.contains(&"textDocument/didOpen".to_string()));
@@ -836,7 +921,14 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("missing-conn"));
-        assert!(state.client.lock().await.as_ref().is_some_and(|c| Arc::ptr_eq(c, &client)));
+        assert!(
+            state
+                .client
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, &client))
+        );
 
         // Explicit reset (e.g. component switch/install) clears the slot.
         state.reset().await;

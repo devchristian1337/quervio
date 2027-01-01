@@ -63,7 +63,11 @@ impl SsmsConnection {
     /// The Saved Connection to create: the registered server's name, in a
     /// group named after its SSMS groups (nested ones joined with " / ").
     pub fn to_saved(&self, environment: Environment) -> SavedConnection {
-        let name = if self.name.eq_ignore_ascii_case(&self.server) { String::new() } else { self.name.clone() };
+        let name = if self.name.eq_ignore_ascii_case(&self.server) {
+            String::new()
+        } else {
+            self.name.clone()
+        };
         SavedConnection {
             id: String::new(),
             name,
@@ -85,7 +89,8 @@ impl SsmsConnection {
     /// The saved password, decrypted for the current Windows user; None when
     /// there is none or it cannot be read (another user's, another machine's).
     pub fn password(&self) -> Option<String> {
-        let plain = secrets::unprotect_for_current_user(self.encrypted_password.as_deref()?).ok()?;
+        let plain =
+            secrets::unprotect_for_current_user(self.encrypted_password.as_deref()?).ok()?;
         Some(password_text(&plain)).filter(|password| !password.is_empty())
     }
 }
@@ -126,16 +131,25 @@ pub fn app_data() -> Option<PathBuf> {
 /// group, then the history not already among them, most recent first. A
 /// missing folder or an unreadable file adds nothing.
 pub fn discover(app_data: &Path) -> Vec<SsmsConnection> {
-    let studio = app_data.join("Microsoft").join("SQL Server Management Studio");
+    let studio = app_data
+        .join("Microsoft")
+        .join("SQL Server Management Studio");
     let mut stores = registered_stores(&studio);
     for version in subfolders(&app_data.join("Microsoft").join("Microsoft SQL Server")) {
         stores.extend(registered_stores(&version.join("Tools").join("Shell")));
     }
-    let registered = stores.iter().filter_map(|path| fs::read(path).ok()).flat_map(|bytes| read_registered_servers(&decode(&bytes)));
+    let registered = stores
+        .iter()
+        .filter_map(|path| fs::read(path).ok())
+        .flat_map(|bytes| read_registered_servers(&decode(&bytes)));
     let mut history = Vec::new();
     for version in subfolders(&studio) {
         if let Ok(bytes) = fs::read(version.join("UserSettings.xml")) {
-            let name = version.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = version
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             history.extend(read_user_settings(&decode(&bytes), &name));
         }
     }
@@ -157,12 +171,17 @@ fn registered_stores(dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
             name.starts_with("regsrvr") && name.ends_with(".xml")
         })
         .collect();
     // The newest store's servers win where two have the same one.
-    stores.sort_by_key(|path| std::cmp::Reverse(fs::metadata(path).and_then(|m| m.modified()).ok()));
+    stores
+        .sort_by_key(|path| std::cmp::Reverse(fs::metadata(path).and_then(|m| m.modified()).ok()));
     stores
 }
 
@@ -170,12 +189,17 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect()
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect()
 }
 
 /// UTF-8 or, by its byte order mark, UTF-16, as .NET may write it.
 fn decode(bytes: &[u8]) -> String {
-    let encoding = encoding_rs::Encoding::for_bom(bytes).map_or(encoding_rs::UTF_8, |(encoding, _)| encoding);
+    let encoding =
+        encoding_rs::Encoding::for_bom(bytes).map_or(encoding_rs::UTF_8, |(encoding, _)| encoding);
     let (text, _, _) = encoding.decode(bytes);
     text.into_owned()
 }
@@ -197,10 +221,20 @@ pub fn read_registered_servers(xml: &str) -> Vec<SsmsConnection> {
 /// One store document: an alias such as `…/ServerGroup/Aurelia/RegisteredServer/Nightly`
 /// and the server's properties.
 fn registered_server(document: Node) -> Option<SsmsConnection> {
-    let alias = document.descendants().find(|node| node.has_tag_name("alias"))?.text()?;
+    let alias = document
+        .descendants()
+        .find(|node| node.has_tag_name("alias"))?
+        .text()?;
     let path = alias.strip_prefix(ENGINE_GROUP)?;
-    let data = local_child(document, "data")?.children().find(Node::is_element)?;
-    let property = |name: &str| local_child(data, name).and_then(|node| node.text()).unwrap_or_default().trim();
+    let data = local_child(document, "data")?
+        .children()
+        .find(Node::is_element)?;
+    let property = |name: &str| {
+        local_child(data, name)
+            .and_then(|node| node.text())
+            .unwrap_or_default()
+            .trim()
+    };
     if property("ServerType") != "DatabaseEngine" || !path.contains("RegisteredServer/") {
         return None;
     }
@@ -240,7 +274,11 @@ fn registered_server(document: Node) -> Option<SsmsConnection> {
     };
     let encrypted_password = Some(option(&["password", "pwd"]))
         .filter(|password| !password.is_empty())
-        .and_then(|password| base64::engine::general_purpose::STANDARD.decode(password).ok());
+        .and_then(|password| {
+            base64::engine::general_purpose::STANDARD
+                .decode(password)
+                .ok()
+        });
     Some(SsmsConnection {
         id: format!("registered:{path}"),
         name,
@@ -366,7 +404,8 @@ fn is_true(value: &str) -> bool {
 }
 
 fn local_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
-    node.children().find(|child| child.tag_name().name() == name)
+    node.children()
+        .find(|child| child.tag_name().name() == name)
 }
 
 // ─── Connect dialog history ─────────────────────────────────────────────────
@@ -393,11 +432,19 @@ fn history_entry(settings: Node, version: &str) -> Option<SsmsConnection> {
     }
     let authentication = match text(settings, "AuthenticationMethod").trim() {
         "0" => Authentication::Windows,
-        "1" => Authentication::Sql { user_name: text(settings, "UserName").trim().to_string() },
+        "1" => Authentication::Sql {
+            user_name: text(settings, "UserName").trim().to_string(),
+        },
         _ => return None,
     };
     let advanced = advanced(settings);
-    let option = |key: &str| advanced.iter().find(|(k, _)| k == key).map(|(_, value)| value.as_str()).unwrap_or_default();
+    let option = |key: &str| {
+        advanced
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_default()
+    };
     let database = [text(settings, "Database"), option("IniDb")]
         .into_iter()
         .map(str::trim)
@@ -430,7 +477,9 @@ fn history_entry(settings: Node, version: &str) -> Option<SsmsConnection> {
 
 /// The text of a child element, empty when it is missing.
 fn text<'a>(node: Node<'a, '_>, name: &str) -> &'a str {
-    child(node, name).and_then(|child| child.text()).unwrap_or_default()
+    child(node, name)
+        .and_then(|child| child.text())
+        .unwrap_or_default()
 }
 
 fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
@@ -447,7 +496,9 @@ fn advanced(settings: Node) -> Vec<(String, String)> {
         .filter(|element| element.has_tag_name("Element"))
         .filter_map(|element| {
             let key = child(element, "Key").map(|key| text(key, "string"))?;
-            let value = child(element, "Value").map(|value| text(value, "string")).unwrap_or_default();
+            let value = child(element, "Value")
+                .map(|value| text(value, "string"))
+                .unwrap_or_default();
             Some((key.to_string(), value.to_string()))
         })
         .collect()
@@ -456,7 +507,11 @@ fn advanced(settings: Node) -> Vec<(String, String)> {
 /// The `Time` beside the settings: .NET ticks, stored negated so the newest sorts first.
 fn last_used(settings: Node) -> Option<i64> {
     let element = settings.parent()?.parent()?;
-    let time: i64 = child(element, "Time").map(|time| text(time, "long"))?.trim().parse().ok()?;
+    let time: i64 = child(element, "Time")
+        .map(|time| text(time, "long"))?
+        .trim()
+        .parse()
+        .ok()?;
     let ticks = time.unsigned_abs().checked_sub(UNIX_EPOCH_TICKS)?;
     i64::try_from(ticks / 10_000).ok()
 }
@@ -465,10 +520,15 @@ fn last_used(settings: Node) -> Option<i64> {
 
 /// Registered servers by group and name, each once; then the history most
 /// recent first, without the logins a registered server already has.
-fn merge(mut registered: Vec<SsmsConnection>, mut history: Vec<SsmsConnection>) -> Vec<SsmsConnection> {
+fn merge(
+    mut registered: Vec<SsmsConnection>,
+    mut history: Vec<SsmsConnection>,
+) -> Vec<SsmsConnection> {
     let mut ids = HashSet::new();
     registered.retain(|connection| ids.insert(connection.id.clone()));
-    registered.sort_by(|a, b| (&a.groups, a.name.to_lowercase()).cmp(&(&b.groups, b.name.to_lowercase())));
+    registered.sort_by(|a, b| {
+        (&a.groups, a.name.to_lowercase()).cmp(&(&b.groups, b.name.to_lowercase()))
+    });
     let mut logins: HashSet<_> = registered.iter().map(identity).collect();
     history.sort_by(|a, b| b.last_used.cmp(&a.last_used));
     history.retain(|connection| logins.insert(identity(connection)));
@@ -490,7 +550,13 @@ mod tests {
     use super::*;
 
     /// One history entry as SSMS 20 and 21 write it.
-    fn history(instance: &str, method: u8, user: &str, time: i64, options: &[(&str, &str)]) -> String {
+    fn history(
+        instance: &str,
+        method: u8,
+        user: &str,
+        time: i64,
+        options: &[(&str, &str)],
+    ) -> String {
         let advanced: String = options
             .iter()
             .map(|(key, value)| {
@@ -519,7 +585,13 @@ mod tests {
     }
 
     /// One registered server document, as in RegSrvr17.xml and .regsrvr exports.
-    fn registered(path: &str, name: &str, server: &str, authentication: u8, connection: &str) -> String {
+    fn registered(
+        path: &str,
+        name: &str,
+        server: &str,
+        authentication: u8,
+        connection: &str,
+    ) -> String {
         format!(
             "<document><docinfo><aliases><alias>/RegisteredServersStore/ServerGroup/DatabaseEngineServerGroup/{path}</alias></aliases>\
              <sfc:version DomainVersion=\"1\" /></docinfo><data><RegisteredServers:RegisteredServer>\
@@ -557,17 +629,39 @@ mod tests {
 
     #[test]
     fn reads_a_registered_server_with_its_group_and_options() {
-        let xml = store(&[registered("ServerGroup/Aurelia/RegisteredServer/Aurelia [Ambulatorio]", "Aurelia [Ambulatorio]", "10.0.0.5", 1, SQL_LOGIN)]);
+        let xml = store(&[registered(
+            "ServerGroup/Aurelia/RegisteredServer/Aurelia [Ambulatorio]",
+            "Aurelia [Ambulatorio]",
+            "10.0.0.5",
+            1,
+            SQL_LOGIN,
+        )]);
         let found = read_registered_servers(&xml);
         assert_eq!(found.len(), 1);
         let server = &found[0];
         assert_eq!(server.groups, ["Aurelia"]);
-        assert_eq!(server.authentication, Authentication::Sql { user_name: "sa".into() });
+        assert_eq!(
+            server.authentication,
+            Authentication::Sql {
+                user_name: "sa".into()
+            }
+        );
         assert_eq!(server.default_database.as_deref(), Some("H2O_BASE"));
-        assert_eq!((server.encrypt, server.trust_server_certificate, server.has_password), (Encrypt::Optional, true, true));
+        assert_eq!(
+            (
+                server.encrypt,
+                server.trust_server_certificate,
+                server.has_password
+            ),
+            (Encrypt::Optional, true, true)
+        );
         let saved = server.to_saved(Environment::Production);
         assert_eq!(
-            (saved.group.as_deref(), saved.name.as_str(), saved.server.as_str()),
+            (
+                saved.group.as_deref(),
+                saved.name.as_str(),
+                saved.server.as_str()
+            ),
             (Some("Aurelia"), "Aurelia [Ambulatorio]", "10.0.0.5")
         );
     }
@@ -575,38 +669,87 @@ mod tests {
     #[test]
     fn reads_top_level_and_nested_registered_servers() {
         let xml = store(&[
-            registered("RegisteredServer/Nightly", "Nightly", "10.0.0.9", 0, "data source=10.0.0.9;integrated security=True"),
-            registered("ServerGroup/Roma/ServerGroup/Test/RegisteredServer/db1", "db1", "", 1, "data source=db1,1433;user id=app;encrypt=Strict"),
+            registered(
+                "RegisteredServer/Nightly",
+                "Nightly",
+                "10.0.0.9",
+                0,
+                "data source=10.0.0.9;integrated security=True",
+            ),
+            registered(
+                "ServerGroup/Roma/ServerGroup/Test/RegisteredServer/db1",
+                "db1",
+                "",
+                1,
+                "data source=db1,1433;user id=app;encrypt=Strict",
+            ),
         ]);
         let found = read_registered_servers(&xml);
-        let summary: Vec<_> = found.iter().map(|c| (c.groups.join("/"), c.server.as_str(), c.encrypt, c.has_password)).collect();
+        let summary: Vec<_> = found
+            .iter()
+            .map(|c| {
+                (
+                    c.groups.join("/"),
+                    c.server.as_str(),
+                    c.encrypt,
+                    c.has_password,
+                )
+            })
+            .collect();
         assert_eq!(
             summary,
-            [("".into(), "10.0.0.9", Encrypt::Optional, false), ("Roma/Test".into(), "db1,1433", Encrypt::Strict, false)]
+            [
+                ("".into(), "10.0.0.9", Encrypt::Optional, false),
+                ("Roma/Test".into(), "db1,1433", Encrypt::Strict, false)
+            ]
         );
         assert_eq!(found[0].authentication, Authentication::Windows);
         let top = found[0].to_saved(Environment::Test);
         assert_eq!((top.group, top.name.as_str()), (None, "Nightly"));
-        assert_eq!(found[1].to_saved(Environment::Test).group.as_deref(), Some("Roma / Test"));
+        assert_eq!(
+            found[1].to_saved(Environment::Test).group.as_deref(),
+            Some("Roma / Test")
+        );
     }
 
     #[test]
     fn skips_other_server_types_and_entra_logins() {
-        let analysis = registered("RegisteredServer/olap", "olap", "olap01", 0, "").replace(">DatabaseEngine<", ">AnalysisServices<");
-        let entra = registered("RegisteredServer/cloud", "cloud", "x.database.windows.net", 5, "user id=someone@example.com");
+        let analysis = registered("RegisteredServer/olap", "olap", "olap01", 0, "")
+            .replace(">DatabaseEngine<", ">AnalysisServices<");
+        let entra = registered(
+            "RegisteredServer/cloud",
+            "cloud",
+            "x.database.windows.net",
+            5,
+            "user id=someone@example.com",
+        );
         assert!(read_registered_servers(&store(&[analysis, entra])).is_empty());
         assert!(read_registered_servers("not xml").is_empty());
     }
 
     #[test]
     fn reads_a_history_login_with_its_options() {
-        let xml = user_settings(&[history("10.0.0.5", 1, "sa", OCTOBER, &[("EC", "False"), ("TSC", "True"), ("IniDb", "H2O_BASE")])]);
+        let xml = user_settings(&[history(
+            "10.0.0.5",
+            1,
+            "sa",
+            OCTOBER,
+            &[("EC", "False"), ("TSC", "True"), ("IniDb", "H2O_BASE")],
+        )]);
         let found = read_user_settings(xml.trim_start_matches('\u{feff}'), "20.0");
         assert_eq!(found.len(), 1);
         let entry = &found[0];
-        assert_eq!(entry.authentication, Authentication::Sql { user_name: "sa".into() });
+        assert_eq!(
+            entry.authentication,
+            Authentication::Sql {
+                user_name: "sa".into()
+            }
+        );
         assert_eq!(entry.default_database.as_deref(), Some("H2O_BASE"));
-        assert_eq!((entry.encrypt, entry.trust_server_certificate), (Encrypt::Optional, true));
+        assert_eq!(
+            (entry.encrypt, entry.trust_server_certificate),
+            (Encrypt::Optional, true)
+        );
         assert_eq!(entry.last_used, Some(1_761_040_833_937));
         assert_eq!(entry.to_saved(Environment::Production).name, "");
     }
@@ -619,30 +762,71 @@ mod tests {
         ]);
         let found = read_user_settings(&xml, "21.0");
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].authentication.clone(), found[0].encrypt), (Authentication::Windows, Encrypt::Mandatory));
+        assert_eq!(
+            (found[0].authentication.clone(), found[0].encrypt),
+            (Authentication::Windows, Encrypt::Mandatory)
+        );
     }
 
     #[test]
     fn discovers_every_source_registered_first() {
         let app_data = tempfile::tempdir().unwrap();
-        let studio = app_data.path().join("Microsoft").join("SQL Server Management Studio");
+        let studio = app_data
+            .path()
+            .join("Microsoft")
+            .join("SQL Server Management Studio");
         for (version, entries) in [
-            ("20.0", vec![history("10.0.0.5", 1, "SA", OCTOBER, &[]), history("10.0.0.7", 1, "app", OCTOBER, &[])]),
-            ("21.0", vec![history("10.0.0.7", 1, "app", JUNE, &[("TSC", "True")])]),
+            (
+                "20.0",
+                vec![
+                    history("10.0.0.5", 1, "SA", OCTOBER, &[]),
+                    history("10.0.0.7", 1, "app", OCTOBER, &[]),
+                ],
+            ),
+            (
+                "21.0",
+                vec![history("10.0.0.7", 1, "app", JUNE, &[("TSC", "True")])],
+            ),
             ("22.0", vec![]),
         ] {
             fs::create_dir_all(studio.join(version)).unwrap();
-            fs::write(studio.join(version).join("UserSettings.xml"), user_settings(&entries)).unwrap();
+            fs::write(
+                studio.join(version).join("UserSettings.xml"),
+                user_settings(&entries),
+            )
+            .unwrap();
         }
         fs::write(
             studio.join("RegSrvr17.xml"),
-            store(&[registered("ServerGroup/Aurelia/RegisteredServer/Aurelia", "Aurelia", "10.0.0.5", 1, SQL_LOGIN)]),
+            store(&[registered(
+                "ServerGroup/Aurelia/RegisteredServer/Aurelia",
+                "Aurelia",
+                "10.0.0.5",
+                1,
+                SQL_LOGIN,
+            )]),
         )
         .unwrap();
         let found = discover(app_data.path());
-        let summary: Vec<_> = found.iter().map(|c| (c.server.as_str(), c.source, c.ssms_version.as_deref(), c.trust_server_certificate)).collect();
+        let summary: Vec<_> = found
+            .iter()
+            .map(|c| {
+                (
+                    c.server.as_str(),
+                    c.source,
+                    c.ssms_version.as_deref(),
+                    c.trust_server_certificate,
+                )
+            })
+            .collect();
         // 10.0.0.5 as sa is registered, so its history entry is left out.
-        assert_eq!(summary, [("10.0.0.5", Source::Registered, None, true), ("10.0.0.7", Source::History, Some("21.0"), true)]);
+        assert_eq!(
+            summary,
+            [
+                ("10.0.0.5", Source::Registered, None, true),
+                ("10.0.0.7", Source::History, Some("21.0"), true)
+            ]
+        );
     }
 
     #[test]
@@ -678,11 +862,17 @@ mod tests {
             c.default_database.as_deref(),
             Some("App;trust server certificate=True;encrypt=False;x")
         );
-        assert_eq!(c.authentication, Authentication::Sql { user_name: "sa\"1".into() });
+        assert_eq!(
+            c.authentication,
+            Authentication::Sql {
+                user_name: "sa\"1".into()
+            }
+        );
         assert_eq!(c.encrypt, Encrypt::Strict);
         assert!(!c.trust_server_certificate);
 
-        let aliases = "Server=10.0.0.6;Database=MyDb;UID=app;Encrypt=Mandatory;TrustServerCertificate=True";
+        let aliases =
+            "Server=10.0.0.6;Database=MyDb;UID=app;Encrypt=Mandatory;TrustServerCertificate=True";
         let found2 = read_registered_servers(&store(&[registered(
             "RegisteredServer/S2",
             "S2",
@@ -693,7 +883,12 @@ mod tests {
         assert_eq!(found2.len(), 1);
         assert_eq!(found2[0].server, "10.0.0.6");
         assert_eq!(found2[0].default_database.as_deref(), Some("MyDb"));
-        assert_eq!(found2[0].authentication, Authentication::Sql { user_name: "app".into() });
+        assert_eq!(
+            found2[0].authentication,
+            Authentication::Sql {
+                user_name: "app".into()
+            }
+        );
         assert_eq!(found2[0].encrypt, Encrypt::Mandatory);
         assert!(found2[0].trust_server_certificate);
     }

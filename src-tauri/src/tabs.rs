@@ -267,7 +267,8 @@ mod tests {
 
     #[test]
     fn first_save_creates_missing_data_directory() {
-        let root = std::env::temp_dir().join(format!("quervio-tabs-fresh-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("quervio-tabs-fresh-{}", uuid::Uuid::new_v4()));
         let data_dir = root.join("com.quervio.app");
         assert!(!data_dir.exists());
         let store = TabSnapshots::new(&data_dir);

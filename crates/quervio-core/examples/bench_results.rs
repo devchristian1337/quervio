@@ -31,7 +31,10 @@ fn columns() -> Vec<ResultColumn> {
         ("Notes", ColumnKind::Text),
     ]
     .into_iter()
-    .map(|(name, kind)| ResultColumn { name: name.into(), kind })
+    .map(|(name, kind)| ResultColumn {
+        name: name.into(),
+        kind,
+    })
     .collect()
 }
 
@@ -39,7 +42,11 @@ fn fill(rows: usize) -> ResultSet {
     const CITIES: [&str; 6] = ["Milano", "Roma", "Forlì", "Torino", "Napoli", "Cefalù"];
     let mut set = ResultSet::new(columns());
     let mut chunk = RowChunk::new(6, 2 * 1024 * 1024);
-    let utf16 = |text: &str| text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let utf16 = |text: &str| {
+        text.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<u8>>()
+    };
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     for row in 0..rows {
         seed ^= seed << 13;
@@ -52,7 +59,15 @@ fn fill(rows: usize) -> ResultSet {
         text(1, &format!("Customer {:08}", seed % 100_000_000));
         text(2, CITIES[(seed >> 20) as usize % CITIES.len()]);
         text(3, &format!("{}.{:02}", (seed >> 8) % 1_000_000, seed % 100));
-        text(4, &format!("20{:02}-{:02}-{:02} 10:20:30.123", seed % 30, seed % 12 + 1, seed % 28 + 1));
+        text(
+            4,
+            &format!(
+                "20{:02}-{:02}-{:02} 10:20:30.123",
+                seed % 30,
+                seed % 12 + 1,
+                seed % 28 + 1
+            ),
+        );
         if seed % 5 == 0 {
             chunk.write_null(5);
         } else {
@@ -68,16 +83,35 @@ fn fill(rows: usize) -> ResultSet {
 }
 
 fn main() {
-    let rows = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(1_000_000);
+    let rows = std::env::args()
+        .nth(1)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1_000_000);
     println!("{rows} rows x 6 columns");
     time("fill (decode + append)", 3, || fill(rows).row_count());
     let mut set = fill(rows);
-    time("window 200 rows, middle", 101, || set.window(rows / 2, 200, 500).len());
-    time("find, no match (ASCII)", 3, || set.find_cell("zzzz-missing", None, false));
-    time("find, no match (accented)", 3, || set.find_cell("perché", None, false));
-    time("find, last row", 3, || set.find_cell(&(rows - 1).to_string(), None, false));
-    for (name, column) in [("number", 0), ("text", 1), ("text, few values", 2), ("decimal", 3), ("date", 4)] {
-        time(&format!("sort {name}"), 3, || set.sorted(Some((column, SortDirection::Ascending))));
+    time("window 200 rows, middle", 101, || {
+        set.window(rows / 2, 200, 500).len()
+    });
+    time("find, no match (ASCII)", 3, || {
+        set.find_cell("zzzz-missing", None, false)
+    });
+    time("find, no match (accented)", 3, || {
+        set.find_cell("perché", None, false)
+    });
+    time("find, last row", 3, || {
+        set.find_cell(&(rows - 1).to_string(), None, false)
+    });
+    for (name, column) in [
+        ("number", 0),
+        ("text", 1),
+        ("text, few values", 2),
+        ("decimal", 3),
+        ("date", 4),
+    ] {
+        time(&format!("sort {name}"), 3, || {
+            set.sorted(Some((column, SortDirection::Ascending)))
+        });
     }
     time("export CSV (to memory)", 3, || {
         let mut out = Vec::new();
@@ -96,13 +130,19 @@ fn main() {
     time("copy text", 3, || set.copy_text(0..rows, 0..6, true).len());
     time("copy Markdown", 3, || set.markdown(0..rows, 0..6).len());
     set.sort(Some((1, SortDirection::Descending)));
-    time("sorted: find, no match", 3, || set.find_cell("zzzz-missing", None, false));
-    time("sorted: copy text", 3, || set.copy_text(0..rows, 0..6, true).len());
+    time("sorted: find, no match", 3, || {
+        set.find_cell("zzzz-missing", None, false)
+    });
+    time("sorted: copy text", 3, || {
+        set.copy_text(0..rows, 0..6, true).len()
+    });
 
     let script: String = (0..20_000)
         .map(|i| format!("UPDATE dbo.Orders SET Total = {i} WHERE Id = {i}; -- note\n"))
         .collect();
-    time("guard check, 20k statements", 5, || quervio_core::guard::check(&script, 0).findings.len());
+    time("guard check, 20k statements", 5, || {
+        quervio_core::guard::check(&script, 0).findings.len()
+    });
     let style = quervio_core::sql_format::Style {
         uppercase_keywords: true,
         indent: quervio_core::sql_format::Indent::Four,

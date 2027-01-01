@@ -31,7 +31,10 @@ pub fn run() {
             if !isolated_test_profile {
                 copy_querydeck_data(&data_dir);
             }
-            app.manage(explorer::ExplorerState::open(&data_dir, &app.path().resource_dir()?)?);
+            app.manage(explorer::ExplorerState::open(
+                &data_dir,
+                &app.path().resource_dir()?,
+            )?);
             app.manage(query::QueryState::default());
             app.manage(management::ManagementState::default());
             app.manage(language::LanguageState::default());
@@ -125,8 +128,12 @@ pub fn run() {
 /// in elevated processes, as on the GitHub Windows runner, so test builds
 /// pass the switches through the window configuration instead.
 #[cfg(all(windows, feature = "test-profile"))]
-fn with_automation_browser_args<R: tauri::Runtime>(mut context: tauri::Context<R>) -> tauri::Context<R> {
-    if let Some(args) = automation_browser_args(std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")) {
+fn with_automation_browser_args<R: tauri::Runtime>(
+    mut context: tauri::Context<R>,
+) -> tauri::Context<R> {
+    if let Some(args) =
+        automation_browser_args(std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"))
+    {
         for window in &mut context.config_mut().app.windows {
             window.additional_browser_args = Some(args.clone());
         }
@@ -135,18 +142,22 @@ fn with_automation_browser_args<R: tauri::Runtime>(mut context: tauri::Context<R
 }
 
 #[cfg(not(all(windows, feature = "test-profile")))]
-fn with_automation_browser_args<R: tauri::Runtime>(context: tauri::Context<R>) -> tauri::Context<R> {
+fn with_automation_browser_args<R: tauri::Runtime>(
+    context: tauri::Context<R>,
+) -> tauri::Context<R> {
     context
 }
 
 /// Wry's own switches, which a window's browser arguments replace.
 #[cfg(all(windows, feature = "test-profile"))]
-const WRY_BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+const WRY_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
 #[cfg(all(windows, feature = "test-profile"))]
 fn automation_browser_args(env_value: Option<std::ffi::OsString>) -> Option<String> {
-    let extra = env_value?.into_string().ok().filter(|value| !value.trim().is_empty())?;
+    let extra = env_value?
+        .into_string()
+        .ok()
+        .filter(|value| !value.trim().is_empty())?;
     Some(merge_browser_args(WRY_BROWSER_ARGS, &extra))
 }
 
@@ -251,9 +262,15 @@ mod tests {
         use std::ffi::OsString;
         assert_eq!(super::resolve_test_data_dir(None), None);
         assert_eq!(super::resolve_test_data_dir(Some(OsString::from(""))), None);
-        assert_eq!(super::resolve_test_data_dir(Some(OsString::from("relative/path"))), None);
+        assert_eq!(
+            super::resolve_test_data_dir(Some(OsString::from("relative/path"))),
+            None
+        );
         let abs = std::env::temp_dir().join("quervio-test-profile-check");
-        assert_eq!(super::resolve_test_data_dir(Some(abs.clone().into_os_string())), Some(abs));
+        assert_eq!(
+            super::resolve_test_data_dir(Some(abs.clone().into_os_string())),
+            Some(abs)
+        );
     }
 
     #[cfg(all(windows, feature = "test-profile"))]
@@ -261,7 +278,10 @@ mod tests {
     fn automation_browser_args_keep_wry_switches_and_merge_disabled_features() {
         use std::ffi::OsString;
         assert_eq!(super::automation_browser_args(None), None);
-        assert_eq!(super::automation_browser_args(Some(OsString::from("  "))), None);
+        assert_eq!(
+            super::automation_browser_args(Some(OsString::from("  "))),
+            None
+        );
         assert_eq!(
             super::automation_browser_args(Some(OsString::from(
                 "--remote-debugging-port=0 --disable-features=Prewarm,msPdfOOUI --enable-automation"
@@ -288,14 +308,24 @@ mod tests {
         std::fs::write(new_dir.join("tabs.json"), "{\"current\":true}").unwrap();
 
         copy_querydeck_data(&new_dir);
-        assert_eq!(std::fs::read_to_string(new_dir.join("tabs.json")).unwrap(), "{\"current\":true}");
-        assert_eq!(std::fs::read_to_string(new_dir.join("secrets.json")).unwrap(), "{\"a\":\"b\"}");
-        assert_eq!(std::fs::read_to_string(new_dir.join("connections.json")).unwrap(), "[]");
+        assert_eq!(
+            std::fs::read_to_string(new_dir.join("tabs.json")).unwrap(),
+            "{\"current\":true}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(new_dir.join("secrets.json")).unwrap(),
+            "{\"a\":\"b\"}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(new_dir.join("connections.json")).unwrap(),
+            "[]"
+        );
         std::fs::remove_dir_all(&root).unwrap();
 
         // Partial failure while migrating secrets.json must not copy connections.json,
         // so the next start retries and completes migration of all files.
-        let root2 = std::env::temp_dir().join(format!("quervio-mig-retry-{}", uuid::Uuid::new_v4()));
+        let root2 =
+            std::env::temp_dir().join(format!("quervio-mig-retry-{}", uuid::Uuid::new_v4()));
         let old_dir2 = root2.join("com.querydeck.app");
         let new_dir2 = root2.join("com.quervio.app");
         std::fs::create_dir_all(&old_dir2).unwrap();
@@ -313,9 +343,18 @@ mod tests {
 
         std::fs::remove_dir(new_dir2.join("secrets.json.migrate.tmp")).unwrap();
         copy_querydeck_data(&new_dir2);
-        assert_eq!(std::fs::read_to_string(new_dir2.join("secrets.json")).unwrap(), "{\"a\":\"b\"}");
-        assert_eq!(std::fs::read_to_string(new_dir2.join("tabs.json")).unwrap(), "{\"migrated\":true}");
-        assert_eq!(std::fs::read_to_string(new_dir2.join("connections.json")).unwrap(), "[]");
+        assert_eq!(
+            std::fs::read_to_string(new_dir2.join("secrets.json")).unwrap(),
+            "{\"a\":\"b\"}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(new_dir2.join("tabs.json")).unwrap(),
+            "{\"migrated\":true}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(new_dir2.join("connections.json")).unwrap(),
+            "[]"
+        );
         std::fs::remove_dir_all(&root2).unwrap();
     }
 }

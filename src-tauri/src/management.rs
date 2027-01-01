@@ -271,10 +271,16 @@ pub(crate) fn source_dir() -> Option<PathBuf> {
 }
 
 pub(crate) fn bridge_path(app: &tauri::AppHandle) -> Option<PathBuf> {
-    find_bridge(&app.path().app_data_dir().ok()?, &app.path().resource_dir().ok()?)
+    find_bridge(
+        &app.path().app_data_dir().ok()?,
+        &app.path().resource_dir().ok()?,
+    )
 }
 
-pub(crate) fn find_bridge(data_dir: &std::path::Path, resource_dir: &std::path::Path) -> Option<PathBuf> {
+pub(crate) fn find_bridge(
+    data_dir: &std::path::Path,
+    resource_dir: &std::path::Path,
+) -> Option<PathBuf> {
     let mut paths = vec![];
     if let Ok(bytes) = std::fs::read(data_dir.join("components/bridge.json")) {
         if let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes) {
@@ -286,9 +292,17 @@ pub(crate) fn find_bridge(data_dir: &std::path::Path, resource_dir: &std::path::
     }
     paths.push(resource_dir.join("microsoft").join(crate::platform::BRIDGE));
     if let Some(source) = source_dir() {
-        paths.push(source.join(crate::platform::microsoft_resources()).join(crate::platform::BRIDGE));
+        paths.push(
+            source
+                .join(crate::platform::microsoft_resources())
+                .join(crate::platform::BRIDGE),
+        );
     }
-    paths.push(data_dir.join("components/microsoft").join(crate::platform::BRIDGE));
+    paths.push(
+        data_dir
+            .join("components/microsoft")
+            .join(crate::platform::BRIDGE),
+    );
     #[cfg(windows)]
     if let Some(source) = source_dir() {
         paths.push(source.join("../tools/Quervio.MicrosoftBridge/bin/Release/net10.0/win-x64/publish/Quervio.MicrosoftBridge.exe"));
@@ -300,7 +314,26 @@ pub(crate) fn find_bridge(data_dir: &std::path::Path, resource_dir: &std::path::
 pub fn management_dependencies(app: tauri::AppHandle) -> Vec<Dependency> {
     let bridge = bridge_path(&app);
     let sts = crate::language::service_path(&app);
-    vec![Dependency{name:"Microsoft bridge (.NET 10, SMO, DacFx, SqlClient)".into(),available:bridge.is_some(),path:bridge.map(|p|p.display().to_string()),help:format!("Select a published {} for this platform.", crate::platform::BRIDGE)},Dependency{name:"SQL Tools Service".into(),available:sts.is_some(),path:sts.map(|p|p.display().to_string()),help:format!("Install SQL Tools Service or select {} from an official distribution for this platform.", crate::platform::SQLTOOLS[0])}]
+    vec![
+        Dependency {
+            name: "Microsoft bridge (.NET 10, SMO, DacFx, SqlClient)".into(),
+            available: bridge.is_some(),
+            path: bridge.map(|p| p.display().to_string()),
+            help: format!(
+                "Select a published {} for this platform.",
+                crate::platform::BRIDGE
+            ),
+        },
+        Dependency {
+            name: "SQL Tools Service".into(),
+            available: sts.is_some(),
+            path: sts.map(|p| p.display().to_string()),
+            help: format!(
+                "Install SQL Tools Service or select {} from an official distribution for this platform.",
+                crate::platform::SQLTOOLS[0]
+            ),
+        },
+    ]
 }
 
 #[derive(Deserialize, Clone)]
@@ -437,12 +470,12 @@ pub async fn management_install_language(
     language: State<'_, crate::language::LanguageState>,
     on_event: Channel<Progress>,
 ) -> CommandResult<()> {
-    let installer = if cfg!(windows) { "install-sqltools.ps1" } else { "install-sqltools.sh" };
-    let resource = app
-        .path()
-        .resource_dir()
-        .map_err(message)?
-        .join(installer);
+    let installer = if cfg!(windows) {
+        "install-sqltools.ps1"
+    } else {
+        "install-sqltools.sh"
+    };
+    let resource = app.path().resource_dir().map_err(message)?.join(installer);
     let script = Some(resource)
         .filter(|p| p.is_file())
         .or_else(|| source_dir().map(|source| source.join("../scripts").join(installer)))
@@ -461,17 +494,18 @@ pub async fn management_install_language(
     #[cfg(windows)]
     let mut command = {
         let mut command = tokio::process::Command::new(shell);
-        command.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(script)
-        .arg("-ComponentsRoot")
-        .arg(&root);
+        command
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script)
+            .arg("-ComponentsRoot")
+            .arg(&root);
         command
     };
     #[cfg(not(windows))]
@@ -480,7 +514,8 @@ pub async fn management_install_language(
         command.arg(script).arg(&root);
         command
     };
-    command.stdout(std::process::Stdio::piped())
+    command
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     crate::processes::configure(&mut command);
@@ -536,7 +571,10 @@ mod tests {
         let held = Arc::new(());
         let previews = Arc::new(Mutex::new(HashMap::new()));
         for token in ["left open", "just prepared"] {
-            previews.lock().unwrap().insert(token.to_string(), held.clone());
+            previews
+                .lock()
+                .unwrap()
+                .insert(token.to_string(), held.clone());
         }
         expire_after(&previews, "left open", Duration::from_millis(20));
         expire_after(&previews, "just prepared", Duration::from_secs(300));
@@ -544,10 +582,15 @@ mod tests {
         expire_after(&previews, "confirmed", Duration::from_millis(1));
         assert_eq!(Arc::strong_count(&held), 3);
         for _ in 0..200 {
-            if Arc::strong_count(&held) == 2 { break; }
+            if Arc::strong_count(&held) == 2 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert_eq!(previews.lock().unwrap().keys().collect::<Vec<_>>(), ["just prepared"]);
+        assert_eq!(
+            previews.lock().unwrap().keys().collect::<Vec<_>>(),
+            ["just prepared"]
+        );
         assert_eq!(Arc::strong_count(&held), 2);
     }
 }

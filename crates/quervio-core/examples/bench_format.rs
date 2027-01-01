@@ -6,7 +6,10 @@ use std::time::Instant;
 use quervio_core::sql_format::{Indent, Style, format_batch};
 
 fn main() {
-    let style = Style { uppercase_keywords: true, indent: Indent::Four };
+    let style = Style {
+        uppercase_keywords: true,
+        indent: Indent::Four,
+    };
     format_batch("select 1 as a;\n", style).unwrap();
     for statements in [1, 10, 40, 80, 160, 320] {
         let sql: String = (0..statements)

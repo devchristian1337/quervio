@@ -28,8 +28,12 @@ struct SessionTarget {
 impl SessionTarget {
     fn new(connection: SavedConnection, credential: Option<String>) -> Self {
         let password = matches!(connection.authentication, Authentication::Sql { .. })
-            .then_some(credential).flatten();
-        Self { connection, password }
+            .then_some(credential)
+            .flatten();
+        Self {
+            connection,
+            password,
+        }
     }
 
     async fn credential(&self, explorer: &ExplorerState) -> CommandResult<Option<String>> {
@@ -185,7 +189,9 @@ fn write_markdown_file(
     if data.has_clipped_cells() {
         return Err(CLIPPED_EXPORT_ERROR.into());
     }
-    write_export(path, "md", |out| data.write_markdown(out, 0..usize::MAX, 0..usize::MAX))
+    write_export(path, "md", |out| {
+        data.write_markdown(out, 0..usize::MAX, 0..usize::MAX)
+    })
 }
 
 fn write_result_file(
@@ -213,7 +219,9 @@ pub async fn result_export_file(
     format: String,
 ) -> CommandResult<()> {
     state
-        .read_set(&tab_id, set, move |set| write_result_file(set, &path, &format))
+        .read_set(&tab_id, set, move |set| {
+            write_result_file(set, &path, &format)
+        })
         .await?
 }
 
@@ -231,7 +239,11 @@ struct PendingSqlcmd {
 const SQLCMD_PREVIEW_LIFETIME: std::time::Duration = std::time::Duration::from_secs(300);
 
 #[derive(serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum SqlcmdPreview {
     FileAccessRequired,
     Ready {
@@ -255,12 +267,18 @@ fn sqlcmd_check(script: &quervio_core::sqlcmd::Script) -> quervio_core::guard::C
             quervio_core::sqlcmd::Step::Sql { sql, lines, .. } => {
                 let found = quervio_core::guard::check(sql, 0);
                 check.uncertain |= found.uncertain;
-                check.findings.extend(found.findings.into_iter().map(|mut finding| {
-                    if let Some(source) = finding.line.checked_sub(1).and_then(|l| lines.get(l as usize)) {
-                        finding.line = source.line;
-                    }
-                    finding
-                }));
+                check
+                    .findings
+                    .extend(found.findings.into_iter().map(|mut finding| {
+                        if let Some(source) = finding
+                            .line
+                            .checked_sub(1)
+                            .and_then(|l| lines.get(l as usize))
+                        {
+                            finding.line = source.line;
+                        }
+                        finding
+                    }));
             }
             quervio_core::sqlcmd::Step::Exit(sql) if !sql.trim().is_empty() => {
                 let found = quervio_core::guard::check(sql, 0);
@@ -283,7 +301,11 @@ fn sqlcmd_needs_confirmation(
         .iter()
         .any(|step| matches!(step, quervio_core::sqlcmd::Step::Connect { .. }));
     check.needs_confirmation()
-        && (connects || !matches!(environment, Some(Environment::Test | Environment::Development)))
+        && (connects
+            || !matches!(
+                environment,
+                Some(Environment::Test | Environment::Development)
+            ))
 }
 
 #[tauri::command]
@@ -353,7 +375,10 @@ pub async fn query_sqlcmd_prepare(
 #[tauri::command]
 pub fn query_sqlcmd_discard(state: State<'_, QueryState>, tab_id: String, token: String) {
     let mut pending = state.sqlcmd.lock().unwrap();
-    if pending.get(&token).is_some_and(|entry| entry.tab_id == tab_id) {
+    if pending
+        .get(&token)
+        .is_some_and(|entry| entry.tab_id == tab_id)
+    {
         pending.remove(&token);
     }
 }
@@ -412,7 +437,9 @@ pub async fn query_sqlcmd_execute(
     if pending.revision != state.revision(&tab_id)
         || Arc::as_ptr(&run.session) as usize != pending.session_ptr
     {
-        return Err("SQLCMD preview no longer matches this Query Tab's Session. Prepare it again.".into());
+        return Err(
+            "SQLCMD preview no longer matches this Query Tab's Session. Prepare it again.".into(),
+        );
     }
     let current_env = state.environments.lock().unwrap().get(&tab_id).copied();
     let needs_confirmation = pending.needs_confirmation
@@ -717,7 +744,10 @@ impl Drop for Registration<'_> {
             timer.abort();
         }
         let mut running = self.state.running.lock().unwrap();
-        if running.get(&self.tab_id).is_some_and(|current| current.same(&self.cancel)) {
+        if running
+            .get(&self.tab_id)
+            .is_some_and(|current| current.same(&self.cancel))
+        {
             running.remove(&self.tab_id);
         }
     }
@@ -732,7 +762,12 @@ struct Run<'a> {
 
 impl QueryState {
     fn revision(&self, tab_id: &str) -> u64 {
-        self.revisions.lock().unwrap().get(tab_id).copied().unwrap_or(0)
+        self.revisions
+            .lock()
+            .unwrap()
+            .get(tab_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn bump_revision(&self, tab_id: &str) -> u64 {
@@ -788,9 +823,15 @@ impl QueryState {
         if self.revision(tab_id) != revision {
             return false;
         }
-        self.connections.lock().unwrap().insert(tab_id.to_string(), target);
+        self.connections
+            .lock()
+            .unwrap()
+            .insert(tab_id.to_string(), target);
         if let Some(environment) = environment {
-            self.environments.lock().unwrap().insert(tab_id.to_string(), environment);
+            self.environments
+                .lock()
+                .unwrap()
+                .insert(tab_id.to_string(), environment);
         }
         true
     }
@@ -802,7 +843,11 @@ impl QueryState {
         let sessions = self.sessions.lock().await;
         let session = sessions.get(tab_id).cloned().ok_or(NOT_CONNECTED)?;
         let registration = self.register(tab_id, timeout_seconds)?;
-        Ok(Run { session, results: self.fresh_results(tab_id), registration })
+        Ok(Run {
+            session,
+            results: self.fresh_results(tab_id),
+            registration,
+        })
     }
 
     /// The new Execution writes its Result Sets apart from the last one's: a
@@ -810,7 +855,10 @@ impl QueryState {
     /// rows nor holds them up.
     fn fresh_results(&self, tab_id: &str) -> SharedResults {
         let results = SharedResults::default();
-        self.results.lock().unwrap().insert(tab_id.to_string(), results.clone());
+        self.results
+            .lock()
+            .unwrap()
+            .insert(tab_id.to_string(), results.clone());
         results
     }
 
@@ -831,7 +879,12 @@ impl QueryState {
                 cancel.time_out();
             })
         });
-        Ok(Registration { state: self, tab_id: tab_id.to_string(), cancel, timer })
+        Ok(Registration {
+            state: self,
+            tab_id: tab_id.to_string(),
+            cancel,
+            timer,
+        })
     }
 
     async fn session(&self, tab_id: &str) -> CommandResult<Arc<tokio::sync::Mutex<Session>>> {
@@ -846,7 +899,12 @@ impl QueryState {
     /// The Result Sets a tab keeps. A late read never brings back the entry of
     /// a tab that was closed: only `start` makes one.
     fn results(&self, tab_id: &str) -> CommandResult<SharedResults> {
-        self.results.lock().unwrap().get(tab_id).cloned().ok_or_else(|| GONE.to_string())
+        self.results
+            .lock()
+            .unwrap()
+            .get(tab_id)
+            .cloned()
+            .ok_or_else(|| GONE.to_string())
     }
 
     /// Runs `read` on Result Set `set` of a tab, if it exists.
@@ -943,7 +1001,10 @@ pub async fn query_open(
     let previous = sessions.insert(tab_id, Arc::new(tokio::sync::Mutex::new(session)));
     drop(sessions);
     close_session(previous).await;
-    Ok(QuerySessionInfo { server: info, connection_name: connection.display_name().to_string() })
+    Ok(QuerySessionInfo {
+        server: info,
+        connection_name: connection.display_name().to_string(),
+    })
 }
 
 /// Reads the captured Session destination using a temporary metadata Session,
@@ -954,7 +1015,12 @@ pub async fn query_databases(
     state: State<'_, QueryState>,
     tab_id: String,
 ) -> CommandResult<Vec<quervio_core::catalog::CatalogItem>> {
-    let target = state.connections.lock().unwrap().get(&tab_id).cloned()
+    let target = state
+        .connections
+        .lock()
+        .unwrap()
+        .get(&tab_id)
+        .cloned()
         .ok_or("this Query Tab is not connected")?;
     let credential = target.credential(&explorer).await?;
     // Keep the database used for login too: contained users may have no access
@@ -962,11 +1028,16 @@ pub async fn query_databases(
     let connection = target.connection;
     tokio::time::timeout(std::time::Duration::from_secs(20), async {
         let mut session = Session::open(&connection, credential, "Quervio - Query Metadata")
-            .await.map_err(message)?;
-        let result = quervio_core::catalog::databases(&mut session).await.map_err(message);
+            .await
+            .map_err(message)?;
+        let result = quervio_core::catalog::databases(&mut session)
+            .await
+            .map_err(message);
         let _ = session.close().await;
         result
-    }).await.map_err(|_| "Timed out loading databases.".to_string())?
+    })
+    .await
+    .map_err(|_| "Timed out loading databases.".to_string())?
 }
 
 #[tauri::command]
@@ -1054,7 +1125,10 @@ pub async fn query_execute(
     if restored.is_ok() {
         if let Some(mut event) = finished {
             // Counted again: the plan setting may have hidden them.
-            if let ExecutionEvent::Finished { open_transactions, .. } = &mut event {
+            if let ExecutionEvent::Finished {
+                open_transactions, ..
+            } = &mut event
+            {
                 *open_transactions = active.settle().await.open_transactions;
             }
             let _ = on_event.send(Delivery::Event(event));
@@ -1193,7 +1267,9 @@ pub async fn result_find(
     backwards: bool,
 ) -> CommandResult<Option<[usize; 2]>> {
     state
-        .read_set(&tab_id, set, move |set| set.find_cell(&query, after, backwards))
+        .read_set(&tab_id, set, move |set| {
+            set.find_cell(&query, after, backwards)
+        })
         .await
 }
 
@@ -1269,22 +1345,23 @@ pub async fn result_copy(
     columns: Vec<(usize, usize)>,
     format: CopyFormat,
 ) -> CommandResult<CopySummary> {
-    let (text, summary) = state.read_set(&tab_id, set, move |set| {
-        let rows: Vec<_> = rows.into_iter().map(|(start, end)| start..end).collect();
-        let columns: Vec<_> = columns.into_iter().map(|(start, end)| start..end).collect();
-        let selection = set.selection(&rows, &columns);
-        let summary = CopySummary {
-            rows: selection.row_count(),
-            columns: selection.column_count(),
-        };
-        let text = match format {
-            CopyFormat::Text => selection.copy_text(false),
-            CopyFormat::TextWithHeaders => selection.copy_text(true),
-            CopyFormat::Markdown => selection.markdown(),
-        };
-        (text, summary)
-    })
-    .await?;
+    let (text, summary) = state
+        .read_set(&tab_id, set, move |set| {
+            let rows: Vec<_> = rows.into_iter().map(|(start, end)| start..end).collect();
+            let columns: Vec<_> = columns.into_iter().map(|(start, end)| start..end).collect();
+            let selection = set.selection(&rows, &columns);
+            let summary = CopySummary {
+                rows: selection.row_count(),
+                columns: selection.column_count(),
+            };
+            let text = match format {
+                CopyFormat::Text => selection.copy_text(false),
+                CopyFormat::TextWithHeaders => selection.copy_text(true),
+                CopyFormat::Markdown => selection.markdown(),
+            };
+            (text, summary)
+        })
+        .await?;
     crate::clipboard::write_text(&app, text).await?;
     Ok(summary)
 }
@@ -1323,10 +1400,7 @@ pub async fn query_use_database(
     let session = state.session(&tab_id).await?;
     let mut session = session.lock().await;
     let engine = session
-        .query_table(
-            "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)",
-            1,
-        )
+        .query_table("SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)", 1)
         .await
         .map_err(message)?;
     if engine.rows.first().and_then(|row| row[0].as_deref()) == Some("5")
@@ -1378,11 +1452,17 @@ pub async fn query_end_transactions(
     let shared = state.session(&tab_id).await?;
     let mut session = shared.lock().await;
     match session.end_transactions(commit).await {
-        Ok(remaining) => Ok(EndedTransactions { remaining, session_closed: None }),
+        Ok(remaining) => Ok(EndedTransactions {
+            remaining,
+            session_closed: None,
+        }),
         Err(_) if session.is_lost().await => {
             drop(session);
             state.drop_session(&tab_id).await;
-            Ok(EndedTransactions { remaining: 0, session_closed: Some(SESSION_LOST) })
+            Ok(EndedTransactions {
+                remaining: 0,
+                session_closed: Some(SESSION_LOST),
+            })
         }
         Err(error) => Err(message(error)),
     }
@@ -1405,9 +1485,17 @@ mod tests {
         assert_eq!(check.findings.len(), 1);
         assert_eq!(check.findings[0].target, "dbo.Orders");
         assert_eq!(check.findings[0].line, 14);
-        assert!(sqlcmd_needs_confirmation(Some(Environment::Production), &script, &check));
+        assert!(sqlcmd_needs_confirmation(
+            Some(Environment::Production),
+            &script,
+            &check
+        ));
         assert!(sqlcmd_needs_confirmation(None, &script, &check));
-        assert!(!sqlcmd_needs_confirmation(Some(Environment::Test), &script, &check));
+        assert!(!sqlcmd_needs_confirmation(
+            Some(Environment::Test),
+            &script,
+            &check
+        ));
 
         // :connect may reach any server, so the tab's Environment does not decide.
         let connected = quervio_core::sqlcmd::prepare(
@@ -1418,21 +1506,35 @@ mod tests {
         )
         .unwrap();
         let check = sqlcmd_check(&connected);
-        assert!(sqlcmd_needs_confirmation(Some(Environment::Development), &connected, &check));
+        assert!(sqlcmd_needs_confirmation(
+            Some(Environment::Development),
+            &connected,
+            &check
+        ));
 
         let safe = quervio_core::sqlcmd::prepare("SELECT 1", None, 0, false).unwrap();
-        assert!(!sqlcmd_needs_confirmation(None, &safe, &sqlcmd_check(&safe)));
+        assert!(!sqlcmd_needs_confirmation(
+            None,
+            &safe,
+            &sqlcmd_check(&safe)
+        ));
     }
 
     #[test]
     fn sqlcmd_headers_count_lines_in_the_editor_or_the_included_file() {
         use quervio_core::sqlcmd::SourceLine;
-        let editor = SourceLine { file: None, line: 3 };
+        let editor = SourceLine {
+            file: None,
+            line: 3,
+        };
         assert_eq!(
             sqlcmd_header(Some("Msg 208, Level 16, State 1, Line 1"), &editor),
             "Msg 208, Level 16, State 1, Line 3"
         );
-        let included = SourceLine { file: Some("C:/work/part.sql".into()), line: 7 };
+        let included = SourceLine {
+            file: Some("C:/work/part.sql".into()),
+            line: 7,
+        };
         assert_eq!(
             sqlcmd_header(Some("Msg 208, Level 16, State 1, Line 2"), &included),
             "Msg 208, Level 16, State 1, Line 7 of C:/work/part.sql"
@@ -1470,10 +1572,13 @@ mod tests {
             },
             connection_name: "Original target".into(),
         };
-        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({
-            "serverName": "actual-server", "version": "16.0", "database": "Sales",
-            "login": "actual-login", "connectionName": "Original target",
-        }));
+        assert_eq!(
+            serde_json::to_value(info).unwrap(),
+            serde_json::json!({
+                "serverName": "actual-server", "version": "16.0", "database": "Sales",
+                "login": "actual-login", "connectionName": "Original target",
+            })
+        );
     }
 
     #[test]
@@ -1486,11 +1591,15 @@ mod tests {
             has_local_commands: false,
             destructive: quervio_core::guard::Check::default(),
             needs_confirmation: false,
-        }).unwrap();
-        assert_eq!(ready, serde_json::json!({
-            "kind": "ready", "token": "one-use-token", "script": "SELECT 1", "hasLocalCommands": false,
-            "destructive": {"findings": [], "uncertain": false}, "needsConfirmation": false,
-        }));
+        })
+        .unwrap();
+        assert_eq!(
+            ready,
+            serde_json::json!({
+                "kind": "ready", "token": "one-use-token", "script": "SELECT 1", "hasLocalCommands": false,
+                "destructive": {"findings": [], "uncertain": false}, "needsConfirmation": false,
+            })
+        );
     }
 
     #[test]
@@ -1598,7 +1707,11 @@ mod tests {
     async fn clear_tab_bumps_revision_and_drops_pending_sqlcmd_and_credentials() {
         let state = QueryState::default();
         let rev0 = state.revision("tab-1");
-        state.environments.lock().unwrap().insert("tab-1".into(), Environment::Production);
+        state
+            .environments
+            .lock()
+            .unwrap()
+            .insert("tab-1".into(), Environment::Production);
         let script = quervio_core::sqlcmd::prepare("SELECT 1", None, 0, false).unwrap();
         state.sqlcmd.lock().unwrap().insert(
             "tok".into(),
@@ -1646,7 +1759,9 @@ mod tests {
                 name: String::new(),
                 group: None,
                 server: server.into(),
-                authentication: Authentication::Sql { user_name: "sa".into() },
+                authentication: Authentication::Sql {
+                    user_name: "sa".into(),
+                },
                 default_database: None,
                 environment: Environment::Production,
                 encrypt: quervio_core::connection::Encrypt::Mandatory,
@@ -1659,18 +1774,50 @@ mod tests {
     #[tokio::test]
     async fn a_tab_changes_server_and_environment_together_and_never_once_closed() {
         let state = QueryState::default();
-        state.connections.lock().unwrap().insert("tab-1".into(), target("dev"));
-        state.environments.lock().unwrap().insert("tab-1".into(), Environment::Development);
+        state
+            .connections
+            .lock()
+            .unwrap()
+            .insert("tab-1".into(), target("dev"));
+        state
+            .environments
+            .lock()
+            .unwrap()
+            .insert("tab-1".into(), Environment::Development);
         let revision = state.revision("tab-1");
-        assert!(state.switch_target("tab-1", revision, target("prod"), Some(Environment::Production)).await);
-        assert_eq!(state.connections.lock().unwrap()["tab-1"].connection.server, "prod");
-        assert_eq!(state.environments.lock().unwrap()["tab-1"], Environment::Production);
+        assert!(
+            state
+                .switch_target(
+                    "tab-1",
+                    revision,
+                    target("prod"),
+                    Some(Environment::Production)
+                )
+                .await
+        );
+        assert_eq!(
+            state.connections.lock().unwrap()["tab-1"].connection.server,
+            "prod"
+        );
+        assert_eq!(
+            state.environments.lock().unwrap()["tab-1"],
+            Environment::Production
+        );
 
         // The tab closes while the next :connect logs in: its password must
         // not outlive it.
         let revision = state.revision("tab-1");
         let _ = state.clear_tab("tab-1").await;
-        assert!(!state.switch_target("tab-1", revision, target("prod"), Some(Environment::Production)).await);
+        assert!(
+            !state
+                .switch_target(
+                    "tab-1",
+                    revision,
+                    target("prod"),
+                    Some(Environment::Production)
+                )
+                .await
+        );
         assert!(state.connections.lock().unwrap().is_empty());
         assert!(state.environments.lock().unwrap().is_empty());
     }
@@ -1678,7 +1825,11 @@ mod tests {
     #[tokio::test]
     async fn late_reads_do_not_bring_back_a_closed_tab_and_a_lost_session_keeps_its_results() {
         let state = QueryState::default();
-        state.results.lock().unwrap().insert("tab-1".into(), Default::default());
+        state
+            .results
+            .lock()
+            .unwrap()
+            .insert("tab-1".into(), Default::default());
         state.drop_session("tab-1").await;
         assert!(state.results.lock().unwrap().contains_key("tab-1"));
         let _ = state.clear_tab("tab-1").await;
@@ -1691,7 +1842,12 @@ mod tests {
     fn a_new_execution_leaves_the_reads_of_the_last_output_alone() {
         use quervio_core::results::{ColumnKind, ResultColumn, ResultSet};
         let state = QueryState::default();
-        let set = || ResultSet::new(vec![ResultColumn { name: "A".into(), kind: ColumnKind::Text }]);
+        let set = || {
+            ResultSet::new(vec![ResultColumn {
+                name: "A".into(),
+                kind: ColumnKind::Text,
+            }])
+        };
         state.fresh_results("tab-1").write().unwrap().push(set());
         // An export under way holds the last output for as long as it takes.
         let exporting = state.results("tab-1").unwrap();
@@ -1707,16 +1863,31 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let page = Arc::clone(&sent);
         let (events, forwarder) = forward_events(Channel::new(move |body| {
-            let tauri::ipc::InvokeResponseBody::Json(json) = body else { panic!("not JSON") };
-            page.lock().unwrap().push(serde_json::from_str::<serde_json::Value>(&json).unwrap());
+            let tauri::ipc::InvokeResponseBody::Json(json) = body else {
+                panic!("not JSON")
+            };
+            page.lock()
+                .unwrap()
+                .push(serde_json::from_str::<serde_json::Value>(&json).unwrap());
             Ok(())
         }));
         // A script of 10,000 INSERTs, each followed by GO.
         for batch in 0..10_000 {
-            events.send(ExecutionEvent::BatchStarted { batch, first_line: 0 }).unwrap();
-            events.send(ExecutionEvent::RowsAffected { count: batch as u64 }).unwrap();
+            events
+                .send(ExecutionEvent::BatchStarted {
+                    batch,
+                    first_line: 0,
+                })
+                .unwrap();
+            events
+                .send(ExecutionEvent::RowsAffected {
+                    count: batch as u64,
+                })
+                .unwrap();
         }
-        events.send(ExecutionEvent::ResultSetFinished { index: 0, rows: 1 }).unwrap();
+        events
+            .send(ExecutionEvent::ResultSetFinished { index: 0, rows: 1 })
+            .unwrap();
         drop(events);
         forwarder.await.unwrap();
 
@@ -1726,7 +1897,12 @@ mod tests {
         assert_eq!(last["type"], "resultSetFinished");
         let counts: Vec<u64> = messages
             .iter()
-            .flat_map(|delivery| delivery["items"].as_array().cloned().unwrap_or_else(|| vec![delivery.clone()]))
+            .flat_map(|delivery| {
+                delivery["items"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| vec![delivery.clone()])
+            })
             .map(|item| item["count"].as_u64().unwrap())
             .collect();
         assert!(counts.into_iter().eq(0..10_000));
@@ -1735,9 +1911,15 @@ mod tests {
     #[test]
     fn a_result_file_replaces_the_last_one_only_when_it_is_complete() {
         use quervio_core::results::{ColumnKind, ResultColumn, ResultSet};
-        let dir = std::env::temp_dir().join(format!("quervio-export-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("quervio-export-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let set = |name: &str| ResultSet::new(vec![ResultColumn { name: name.into(), kind: ColumnKind::Text }]);
+        let set = |name: &str| {
+            ResultSet::new(vec![ResultColumn {
+                name: name.into(),
+                kind: ColumnKind::Text,
+            }])
+        };
         for (format, start, refused) in [
             ("csv", &b"\xef\xbb\xbf\"A\""[..], "=1+1".to_string()),
             ("xlsx", &b"PK\x03\x04"[..], "x".repeat(32_768)),
@@ -1750,7 +1932,11 @@ mod tests {
             assert!(std::fs::read(&path).unwrap().starts_with(start));
         }
         assert!(write_result_file(&set("A"), &dir.join("result.txt"), "txt").is_err());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a partial file was left");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            2,
+            "a partial file was left"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

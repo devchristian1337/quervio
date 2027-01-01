@@ -68,7 +68,9 @@ pub async fn update_check(state: State<'_, UpdateState>) -> CommandResult<Update
         UpdateCheck::UpdateAvailable(info) => Some(*info),
         UpdateCheck::NoUpdateAvailable | UpdateCheck::RemoteIsEmpty => None,
     };
-    let available = found.as_ref().map(|info| info.TargetFullRelease.Version.clone());
+    let available = found
+        .as_ref()
+        .map(|info| info.TargetFullRelease.Version.clone());
     let ready = matches!(
         (&pending, &available),
         (Some(asset), Some(version)) if &asset.Version == version
@@ -102,9 +104,10 @@ pub async fn update_download(
             let _ = on_progress.send(percent);
         }
     });
-    let downloaded = tokio::task::spawn_blocking(move || manager.download_updates(&info, Some(sender)))
-        .await
-        .map_err(message)?;
+    let downloaded =
+        tokio::task::spawn_blocking(move || manager.download_updates(&info, Some(sender)))
+            .await
+            .map_err(message)?;
     let _ = forward.join();
     downloaded.map_err(message)
 }

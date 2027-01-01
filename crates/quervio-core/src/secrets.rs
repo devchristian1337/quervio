@@ -18,9 +18,13 @@ pub trait SecretStore: Send + Sync {
 
 pub fn platform_store(data_dir: &std::path::Path) -> Box<dyn SecretStore> {
     #[cfg(target_os = "linux")]
-    { Box::new(LinuxSecretStore::new(data_dir)) }
+    {
+        Box::new(LinuxSecretStore::new(data_dir))
+    }
     #[cfg(not(target_os = "linux"))]
-    { Box::new(DpapiSecretStore::new(data_dir.join("secrets.json"))) }
+    {
+        Box::new(DpapiSecretStore::new(data_dir.join("secrets.json")))
+    }
 }
 
 /// GNOME Keyring, KWallet (with Secret Service enabled), or another provider
@@ -223,7 +227,8 @@ mod dpapi {
 
     /// Copies DPAPI's output, wipes the LocalAlloc buffer, and frees it.
     unsafe fn take(output: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        let slice = unsafe { std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize) };
+        let slice =
+            unsafe { std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize) };
         let bytes = slice.to_vec();
         super::zeroize_bytes(slice);
         unsafe { LocalFree(output.pbData.cast()) };
@@ -264,7 +269,11 @@ mod dpapi {
     pub fn unprotect_with(encrypted: &[u8], entropy: &[u8]) -> Result<Vec<u8>> {
         let input = blob(encrypted);
         let entropy_blob = blob(entropy);
-        let entropy = if entropy.is_empty() { ptr::null() } else { &raw const entropy_blob };
+        let entropy = if entropy.is_empty() {
+            ptr::null()
+        } else {
+            &raw const entropy_blob
+        };
         let mut output = CRYPT_INTEGER_BLOB::default();
         // SAFETY: as in `protect`.
         let ok = unsafe {
@@ -375,7 +384,13 @@ mod linux_tests {
         let id = uuid::Uuid::new_v4().to_string();
         assert_eq!(store.get(&id).unwrap(), None);
         store.set(&id, "test-only-pässword-漢字").unwrap();
-        assert_eq!(LinuxSecretStore::new(profile.path()).get(&id).unwrap().as_deref(), Some("test-only-pässword-漢字"));
+        assert_eq!(
+            LinuxSecretStore::new(profile.path())
+                .get(&id)
+                .unwrap()
+                .as_deref(),
+            Some("test-only-pässword-漢字")
+        );
         assert_eq!(LinuxSecretStore::new(other.path()).get(&id).unwrap(), None);
         store.set(&id, "replacement").unwrap();
         assert_eq!(store.get(&id).unwrap().as_deref(), Some("replacement"));

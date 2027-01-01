@@ -145,32 +145,65 @@ pub(crate) mod generated {
 
     /// Lines that look like a separator to a careless reader.
     const NOT_SEPARATORS: [&str; 10] = [
-        "GO +2", "go -1", "GO TO x", "GO 1 2", "GO 2x", "GO 1.5", "GO;", "GOTO done", "GO \u{663}", "\u{feff}GO",
+        "GO +2",
+        "go -1",
+        "GO TO x",
+        "GO 1 2",
+        "GO 2x",
+        "GO 1.5",
+        "GO;",
+        "GOTO done",
+        "GO \u{663}",
+        "\u{feff}GO",
     ];
 
     /// A quoted literal or identifier, closed, with separators and the marks
     /// of every other state inside.
     fn quoted() -> impl Strategy<Value = String> {
-        select(vec![("'", "'"), ("N'", "'"), ("\"", "\""), ("[", "]")]).prop_flat_map(|(open, close)| {
-            let inside = ["a", " ", "\nGO\n", "\ngo 5\n", "--", "/*", "*/", "'", "\"", "[", "]", "è"]
-                .map(|part| if part == close { part.repeat(2) } else { part.to_string() });
-            vec(select(inside.to_vec()), 0..6).prop_map(move |parts| format!("{open}{}{close}", parts.concat()))
-        })
+        select(vec![("'", "'"), ("N'", "'"), ("\"", "\""), ("[", "]")]).prop_flat_map(
+            |(open, close)| {
+                let inside = [
+                    "a", " ", "\nGO\n", "\ngo 5\n", "--", "/*", "*/", "'", "\"", "[", "]", "è",
+                ]
+                .map(|part| {
+                    if part == close {
+                        part.repeat(2)
+                    } else {
+                        part.to_string()
+                    }
+                });
+                vec(select(inside.to_vec()), 0..6)
+                    .prop_map(move |parts| format!("{open}{}{close}", parts.concat()))
+            },
+        )
     }
 
     /// A block comment, closed, with others nested in it.
     fn comment() -> impl Strategy<Value = String> {
-        let inside = select(vec!["a", " ", "\nGO\n", "\ngo 5\n", "--", "'", "\"", "[", "]"]).prop_map(String::from);
-        inside.prop_recursive(3, 12, 4, |inner| {
-            vec(inner, 0..4).prop_map(|parts| format!("/*{}*/", parts.concat()))
-        })
-        .prop_map(|text| format!("/*{text}*/"))
+        let inside = select(vec![
+            "a", " ", "\nGO\n", "\ngo 5\n", "--", "'", "\"", "[", "]",
+        ])
+        .prop_map(String::from);
+        inside
+            .prop_recursive(3, 12, 4, |inner| {
+                vec(inner, 0..4).prop_map(|parts| format!("/*{}*/", parts.concat()))
+            })
+            .prop_map(|text| format!("/*{text}*/"))
     }
 
     /// Code that ends outside quotes and comments and separates nothing.
     fn code() -> impl Strategy<Value = String> {
         let piece = prop_oneof![
-            select(vec!["SELECT 1", "x", ";", "a - b", "2 / 3 * 4", "go.x", "è😀"]).prop_map(String::from),
+            select(vec![
+                "SELECT 1",
+                "x",
+                ";",
+                "a - b",
+                "2 / 3 * 4",
+                "go.x",
+                "è😀"
+            ])
+            .prop_map(String::from),
             quoted(),
             comment(),
             select(vec!["-- it's\n", "-- /* [\n", "--\n"]).prop_map(String::from),
@@ -190,41 +223,62 @@ pub(crate) mod generated {
     /// A `GO` line and how many times it runs the Batch before it.
     fn separator() -> impl Strategy<Value = (String, u32)> {
         let space = || select(vec!["", " ", "\t", " \u{a0}", "\u{2003}"]);
-        let count = prop_oneof![Just(String::new()), (0..=1000u32).prop_map(|n| format!(" {n}")), Just("\t005".into())];
+        let count = prop_oneof![
+            Just(String::new()),
+            (0..=1000u32).prop_map(|n| format!(" {n}")),
+            Just("\t005".into())
+        ];
         let comment = select(vec!["", " -- it's 5", "\t--/*", " --", "--it's 5"]);
-        (space(), select(vec!["GO", "go", "Go", "gO"]), count, space(), comment).prop_map(
-            |(before, go, count, after, comment)| {
+        (
+            space(),
+            select(vec!["GO", "go", "Go", "gO"]),
+            count,
+            space(),
+            comment,
+        )
+            .prop_map(|(before, go, count, after, comment)| {
                 let repeat = count.trim().parse().unwrap_or(1);
                 (format!("{before}{go}{count}{after}{comment}"), repeat)
-            },
-        )
+            })
     }
 
     pub fn script() -> impl Strategy<Value = Script> {
-        (vec((batch(), separator()), 0..5), batch(), select(vec!["\n", "\r\n"])).prop_map(|(pieces, last, eol)| {
-            let mut script = Script { text: String::new(), batches: Vec::new() };
-            let mut add = |mut code: String, separator: Option<(String, u32)>| {
-                if separator.is_some() && !code.is_empty() && !code.ends_with('\n') {
-                    code.push('\n');
+        (
+            vec((batch(), separator()), 0..5),
+            batch(),
+            select(vec!["\n", "\r\n"]),
+        )
+            .prop_map(|(pieces, last, eol)| {
+                let mut script = Script {
+                    text: String::new(),
+                    batches: Vec::new(),
+                };
+                let mut add = |mut code: String, separator: Option<(String, u32)>| {
+                    if separator.is_some() && !code.is_empty() && !code.ends_with('\n') {
+                        code.push('\n');
+                    }
+                    let code = code.replace('\n', eol);
+                    let first_line = script.text.matches('\n').count() as u32;
+                    script.text += &code;
+                    let mut repeat = 1;
+                    if let Some((line, count)) = separator {
+                        repeat = count;
+                        script.text += &(line + eol);
+                    }
+                    if repeat > 0 && !code.trim().is_empty() {
+                        script.batches.push(Batch {
+                            text: code,
+                            first_line,
+                            repeat,
+                        });
+                    }
+                };
+                for (code, separator) in pieces {
+                    add(code, Some(separator));
                 }
-                let code = code.replace('\n', eol);
-                let first_line = script.text.matches('\n').count() as u32;
-                script.text += &code;
-                let mut repeat = 1;
-                if let Some((line, count)) = separator {
-                    repeat = count;
-                    script.text += &(line + eol);
-                }
-                if repeat > 0 && !code.trim().is_empty() {
-                    script.batches.push(Batch { text: code, first_line, repeat });
-                }
-            };
-            for (code, separator) in pieces {
-                add(code, Some(separator));
-            }
-            add(last, None);
-            script
-        })
+                add(last, None);
+                script
+            })
     }
 
     /// Pieces of syntax in any order: quotes and comments may never close.
@@ -390,7 +444,10 @@ mod tests {
     #[ignore = "writes the cases instead of testing them"]
     fn write_the_cases() {
         let mut runner = TestRunner::deterministic();
-        let scripts = prop_oneof![generated::script().prop_map(|script| script.text), generated::soup()];
+        let scripts = prop_oneof![
+            generated::script().prop_map(|script| script.text),
+            generated::soup()
+        ];
         let entries: Vec<String> = (0..400)
             .map(|_| case(&scripts.new_tree(&mut runner).unwrap().current()).to_string())
             .collect();

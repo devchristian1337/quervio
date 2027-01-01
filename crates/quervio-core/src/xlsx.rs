@@ -49,7 +49,9 @@ impl ResultSet {
     fn write_workbook(&self, out: &mut (impl Write + Seek), zip_limit: u64) -> io::Result<()> {
         self.refuse_clipped()?;
         if self.row_count() >= MAX_ROWS {
-            return Err(refused("Excel worksheet row limit reached. Export CSV instead.".into()));
+            return Err(refused(
+                "Excel worksheet row limit reached. Export CSV instead.".into(),
+            ));
         }
         let letters: Vec<String> = (0..self.columns().len()).map(column_letters).collect();
         let widths = self.column_widths().map_err(|(row, column)| {
@@ -59,7 +61,12 @@ impl ResultSet {
             ))
         })?;
 
-        let mut zip = Zip { out, limit: zip_limit, at: 0, entries: Vec::new() };
+        let mut zip = Zip {
+            out,
+            limit: zip_limit,
+            at: 0,
+            entries: Vec::new(),
+        };
         for (name, xml) in [
             ("[Content_Types].xml", CONTENT_TYPES),
             ("_rels/.rels", PACKAGE_RELATIONSHIPS),
@@ -78,12 +85,19 @@ impl ResultSet {
             header.push_str("<cols>");
             for (index, width) in widths.iter().enumerate() {
                 let col = index + 1;
-                write!(header, r#"<col min="{col}" max="{col}" width="{width}" customWidth="1"/>"#).unwrap();
+                write!(
+                    header,
+                    r#"<col min="{col}" max="{col}" width="{width}" customWidth="1"/>"#
+                )
+                .unwrap();
             }
             header.push_str("</cols>");
         }
         header.push_str("<sheetData>");
-        let names = self.columns().iter().map(|column| Some(column.name.as_str()));
+        let names = self
+            .columns()
+            .iter()
+            .map(|column| Some(column.name.as_str()));
         push_row(&mut header, 1, &letters, self.columns(), names);
         zip.write(&Piece::deflate(&header)?)?;
         self.render_pieces(
@@ -98,7 +112,12 @@ impl ResultSet {
         )?;
         let mut end = String::from("</sheetData>");
         if let Some(last) = letters.last() {
-            write!(end, r#"<autoFilter ref="A1:{last}{}"/>"#, self.row_count() + 1).unwrap();
+            write!(
+                end,
+                r#"<autoFilter ref="A1:{last}{}"/>"#,
+                self.row_count() + 1
+            )
+            .unwrap();
         }
         end.push_str("</worksheet>");
         zip.write(&Piece::deflate(&end)?)?;
@@ -115,21 +134,21 @@ impl ResultSet {
             widths.push(width);
         }
         type Widths = Result<Vec<usize>, (usize, usize)>;
-        let combine = |mut a: Widths, b: Widths| {
-            match (&mut a, b) {
-                (Ok(left), Ok(right)) => {
-                    for (l, r) in left.iter_mut().zip(right) {
-                        *l = (*l).max(r);
-                    }
-                    a
+        let combine = |mut a: Widths, b: Widths| match (&mut a, b) {
+            (Ok(left), Ok(right)) => {
+                for (l, r) in left.iter_mut().zip(right) {
+                    *l = (*l).max(r);
                 }
-                (Err(x), Err(y)) => Err((*x).min(y)),
-                (_, Err(y)) => Err(y),
-                (Err(_), _) => a,
+                a
             }
+            (Err(x), Err(y)) => Err((*x).min(y)),
+            (_, Err(y)) => Err(y),
+            (Err(_), _) => a,
         };
         let initial = || Ok(widths.clone());
-        (0..self.row_count()).into_par_iter().with_min_len(1024)
+        (0..self.row_count())
+            .into_par_iter()
+            .with_min_len(1024)
             .fold(initial, |state, row| {
                 let mut local = state?;
                 let stored = self.shown_row(row);
@@ -196,7 +215,12 @@ fn push_row<'a>(
         let style = match (kind, text) {
             (ColumnKind::Number, Some(value)) => {
                 if let Some(scale) = values::number_scale(value) {
-                    write!(xml, r#"" s="{}"><v>{value}</v></c>"#, 18 + 2 * scale + stripe).unwrap();
+                    write!(
+                        xml,
+                        r#"" s="{}"><v>{value}</v></c>"#,
+                        18 + 2 * scale + stripe
+                    )
+                    .unwrap();
                     continue;
                 }
                 4 + stripe
@@ -255,7 +279,10 @@ fn push_text(xml: &mut String, text: &str) {
 
 /// Whether `text` starts with what Excel would read as an escape.
 fn is_escape(text: &[u8]) -> bool {
-    text.len() > 6 && text.starts_with(b"_x") && text[6] == b'_' && text[2..6].iter().all(u8::is_ascii_hexdigit)
+    text.len() > 6
+        && text.starts_with(b"_x")
+        && text[6] == b'_'
+        && text[2..6].iter().all(u8::is_ascii_hexdigit)
 }
 
 /// Compressed text that can follow any other piece in one Deflate stream.
@@ -283,7 +310,11 @@ impl Piece {
             return Err(io::Error::other("The workbook could not be compressed."));
         }
         deflated.shrink_to_fit();
-        Ok(Self { deflated, crc, size: bytes.len() as u64 })
+        Ok(Self {
+            deflated,
+            crc,
+            size: bytes.len() as u64,
+        })
     }
 }
 
@@ -323,7 +354,13 @@ impl<W: Write + Seek> Zip<'_, W> {
     }
 
     fn start(&mut self, name: &'static str) -> io::Result<()> {
-        self.entries.push(Entry { name, at: self.at, crc: Crc::new(), deflated: 0, size: 0 });
+        self.entries.push(Entry {
+            name,
+            at: self.at,
+            crc: Crc::new(),
+            deflated: 0,
+            size: 0,
+        });
         let mut header = Vec::new();
         header.extend(0x0403_4b50u32.to_le_bytes());
         header.extend(entry_kind(false));
@@ -455,11 +492,16 @@ mod tests {
     use crate::results::SortDirection;
 
     fn set(names: &[&str], rows: impl IntoIterator<Item = Vec<Option<String>>>) -> ResultSet {
-        let column = |name: &&str| ResultColumn { name: name.to_string(), kind: ColumnKind::Text };
+        let column = |name: &&str| ResultColumn {
+            name: name.to_string(),
+            kind: ColumnKind::Text,
+        };
         let mut set = ResultSet::new(names.iter().map(column).collect());
         for row in rows {
             let value = |text: Option<String>| {
-                text.map_or(ColumnValues::Null, |text| ColumnValues::String(SqlString::from_utf8_string(text)))
+                text.map_or(ColumnValues::Null, |text| {
+                    ColumnValues::String(SqlString::from_utf8_string(text))
+                })
             };
             set.push_row(&row.into_iter().map(value).collect::<Vec<_>>(), 1024 * 1024);
         }
@@ -489,26 +531,50 @@ mod tests {
         for index in 0..zip.len() {
             // Reading to the end checks the CRC.
             let mut xml = String::new();
-            zip.by_index(index).unwrap().read_to_string(&mut xml).unwrap();
+            zip.by_index(index)
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
             roxmltree::Document::parse(&xml).unwrap();
         }
         let mut xml = String::new();
-        zip.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
         let sheet = roxmltree::Document::parse(&xml).unwrap();
         let elements = |node: roxmltree::Node<'_, '_>, name: &str| {
-            node.descendants().filter(|n| n.has_tag_name(("http://schemas.openxmlformats.org/spreadsheetml/2006/main", name)))
-                .map(|n| n.id()).collect::<Vec<_>>()
-        };
-        elements(sheet.root(), "row").into_iter().enumerate().map(|(row, id)| {
-            elements(sheet.get_node(id).unwrap(), "c").into_iter().enumerate().map(|(column, id)| {
-                let cell = sheet.get_node(id).unwrap();
-                assert_eq!(cell.attribute("r"), Some(format!("{}{}", column_letters(column), row + 1).as_str()));
-                elements(cell, "t").first().map(|&id| {
-                    assert_eq!(cell.attribute("t"), Some("inlineStr"));
-                    unescape(sheet.get_node(id).unwrap().text().unwrap_or(""))
+            node.descendants()
+                .filter(|n| {
+                    n.has_tag_name((
+                        "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                        name,
+                    ))
                 })
-            }).collect()
-        }).collect()
+                .map(|n| n.id())
+                .collect::<Vec<_>>()
+        };
+        elements(sheet.root(), "row")
+            .into_iter()
+            .enumerate()
+            .map(|(row, id)| {
+                elements(sheet.get_node(id).unwrap(), "c")
+                    .into_iter()
+                    .enumerate()
+                    .map(|(column, id)| {
+                        let cell = sheet.get_node(id).unwrap();
+                        assert_eq!(
+                            cell.attribute("r"),
+                            Some(format!("{}{}", column_letters(column), row + 1).as_str())
+                        );
+                        elements(cell, "t").first().map(|&id| {
+                            assert_eq!(cell.attribute("t"), Some("inlineStr"));
+                            unescape(sheet.get_node(id).unwrap().text().unwrap_or(""))
+                        })
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     fn workbook(set: &ResultSet) -> Vec<u8> {
@@ -520,26 +586,53 @@ mod tests {
     #[test]
     fn formatted_sheet_preserves_types_and_structure() {
         let kinds = [ColumnKind::Text, ColumnKind::Number, ColumnKind::Date];
-        let mut set = ResultSet::new(kinds.into_iter().map(|kind| ResultColumn {
-            name: format!("{kind:?}"), kind,
-        }).collect());
+        let mut set = ResultSet::new(
+            kinds
+                .into_iter()
+                .map(|kind| ResultColumn {
+                    name: format!("{kind:?}"),
+                    kind,
+                })
+                .collect(),
+        );
         for row in [
             ["00123", "-12.50", "2026-12-30 12:00:00.123"],
             ["=1+1", "1234567890123456", "2026-12-30 12:00:00.1234567"],
             [&"W".repeat(80), "123456789012345", "1900-03-01"],
         ] {
-            set.push_row(&row.map(|s| ColumnValues::String(SqlString::from_utf8_string(s.into()))), 1024);
+            set.push_row(
+                &row.map(|s| ColumnValues::String(SqlString::from_utf8_string(s.into()))),
+                1024,
+            );
         }
         let mut zip = zip::ZipArchive::new(Cursor::new(workbook(&set))).unwrap();
         let mut xml = String::new();
-        zip.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut xml).unwrap();
+        zip.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        let first = |tag: &str| doc.descendants().find(|n| n.tag_name().name() == tag).unwrap();
+        let first = |tag: &str| {
+            doc.descendants()
+                .find(|n| n.tag_name().name() == tag)
+                .unwrap()
+        };
         assert_eq!(first("pane").attribute("state"), Some("frozen"));
         assert_eq!(first("autoFilter").attribute("ref"), Some("A1:C4"));
         assert_eq!(first("col").attribute("width"), Some("60"));
-        let cell = |addr: &str| doc.descendants().find(|n| n.attribute("r") == Some(addr)).unwrap();
-        let value = |addr: &str| cell(addr).descendants().find(|n| n.is_text()).unwrap().text().unwrap();
+        let cell = |addr: &str| {
+            doc.descendants()
+                .find(|n| n.attribute("r") == Some(addr))
+                .unwrap()
+        };
+        let value = |addr: &str| {
+            cell(addr)
+                .descendants()
+                .find(|n| n.is_text())
+                .unwrap()
+                .text()
+                .unwrap()
+        };
         assert_eq!(cell("A1").attribute("s"), Some("1"));
         assert_eq!(cell("A2").attribute("s"), Some("2"));
         assert_eq!(cell("A3").attribute("s"), Some("3"));
@@ -553,15 +646,28 @@ mod tests {
         assert_eq!(cell("C3").attribute("t"), Some("inlineStr"));
         assert_eq!(value("C4"), "61");
         let mut styles = String::new();
-        zip.by_name("xl/styles.xml").unwrap().read_to_string(&mut styles).unwrap();
+        zip.by_name("xl/styles.xml")
+            .unwrap()
+            .read_to_string(&mut styles)
+            .unwrap();
         let styles = roxmltree::Document::parse(&styles).unwrap();
-        let formats = styles.descendants().find(|n| n.tag_name().name() == "cellXfs").unwrap();
+        let formats = styles
+            .descendants()
+            .find(|n| n.tag_name().name() == "cellXfs")
+            .unwrap();
         assert_eq!(formats.children().filter(|n| n.is_element()).count(), 50);
     }
 
     #[test]
     fn native_values_have_lossless_fallbacks() {
-        for literal in ["0001", "=2", "1e10", "0.0000000000000001", "-0", "999999999999999.9"] {
+        for literal in [
+            "0001",
+            "=2",
+            "1e10",
+            "0.0000000000000001",
+            "-0",
+            "999999999999999.9",
+        ] {
             assert_eq!(values::number_scale(literal), None);
         }
         assert_eq!(values::number_scale("0.000000000000001"), Some(15));
@@ -575,19 +681,35 @@ mod tests {
     #[test]
     fn keeps_every_text_exactly() {
         let texts = [
-            None, Some(""), Some(" padded\t"), Some("=1+1"), Some("99999999999999999999999999999999999999"),
-            Some("a<b>&\"c\" ]]>"), Some("one\r\n\nthree\r"), Some("_x0041_ bell\u{7} \0\u{1f}"), Some("_x00G1_ _x0041 __x000d__"),
-            Some("_x0041"), Some("è漢字😀"), Some("\u{fffd}\u{fffe}\u{ffff}\u{feff}\u{85}"),
+            None,
+            Some(""),
+            Some(" padded\t"),
+            Some("=1+1"),
+            Some("99999999999999999999999999999999999999"),
+            Some("a<b>&\"c\" ]]>"),
+            Some("one\r\n\nthree\r"),
+            Some("_x0041_ bell\u{7} \0\u{1f}"),
+            Some("_x00G1_ _x0041 __x000d__"),
+            Some("_x0041"),
+            Some("è漢字😀"),
+            Some("\u{fffd}\u{fffe}\u{ffff}\u{feff}\u{85}"),
         ];
         let row: Vec<Option<String>> = texts.iter().map(|text| text.map(String::from)).collect();
-        let names = ["=SUM(A1)", "", "a&b", "_x000D_", "e", "f", "g", "h", "i", "j", "k", "l"];
+        let names = [
+            "=SUM(A1)", "", "a&b", "_x000D_", "e", "f", "g", "h", "i", "j", "k", "l",
+        ];
         let header = names.iter().map(|name| Some(name.to_string())).collect();
         assert_eq!(read(workbook(&set(&names, [row.clone()]))), [header, row]);
     }
 
     #[test]
     fn writes_every_row_once_in_the_order_shown() {
-        let rows = (0..30_000).map(|i| vec![Some(format!("{:05}", i * 7919 % 30_000)), (i % 7 > 0).then(|| format!("row {i}"))]);
+        let rows = (0..30_000).map(|i| {
+            vec![
+                Some(format!("{:05}", i * 7919 % 30_000)),
+                (i % 7 > 0).then(|| format!("row {i}")),
+            ]
+        });
         let mut set = set(&["Key", "Row"], rows);
         set.sort(Some((0, SortDirection::Descending)));
         let read = read(workbook(&set));
@@ -620,13 +742,18 @@ mod tests {
         }
         stream.extend(STREAM_END);
         let mut inflated = String::new();
-        flate2::read::DeflateDecoder::new(&stream[..]).read_to_string(&mut inflated).unwrap();
+        flate2::read::DeflateDecoder::new(&stream[..])
+            .read_to_string(&mut inflated)
+            .unwrap();
         assert!(inflated == expected);
     }
 
     #[test]
     fn an_empty_set_is_a_workbook_with_its_header() {
-        assert_eq!(read(workbook(&set(&["A", "B"], []))), [[Some("A".into()), Some("B".into())]]);
+        assert_eq!(
+            read(workbook(&set(&["A", "B"], []))),
+            [[Some("A".into()), Some("B".into())]]
+        );
     }
 
     #[test]
@@ -658,17 +785,28 @@ mod tests {
         // The limit counts UTF-16 units: this is 32,767 of them, in more bytes.
         let longest = format!("{}x", "😀".repeat(16_383));
         workbook(&set(&["A"], [vec![Some(longest.clone())]]));
-        let mut long = set(&["A", "B"], [
-            vec![Some("1".into()), Some(longest.clone() + "x")],
-            vec![Some("2".into()), Some(longest.clone() + "yy")],
-        ]);
-        assert!(refusal(&long).starts_with("Row 1, column B: Excel cells hold at most 32,767 characters."));
+        let mut long = set(
+            &["A", "B"],
+            [
+                vec![Some("1".into()), Some(longest.clone() + "x")],
+                vec![Some("2".into()), Some(longest.clone() + "yy")],
+            ],
+        );
+        assert!(
+            refusal(&long)
+                .starts_with("Row 1, column B: Excel cells hold at most 32,767 characters.")
+        );
         long.sort(Some((0, SortDirection::Descending)));
         assert!(refusal(&long).starts_with("Row 1, column B"));
         assert!(refusal(&set(&[&(longest + "x")], [])).starts_with("Row 0, column A"));
 
         let mut clipped = set(&["A"], []);
-        clipped.push_row(&[ColumnValues::String(SqlString::from_utf8_string("clipped".into()))], 2);
+        clipped.push_row(
+            &[ColumnValues::String(SqlString::from_utf8_string(
+                "clipped".into(),
+            ))],
+            2,
+        );
         assert!(refusal(&clipped).contains("truncated values"));
 
         let mut full = set(&["A"], []);
@@ -677,7 +815,10 @@ mod tests {
         }
         full.write_xlsx(&mut Cursor::new(Vec::new())).unwrap();
         full.push_row(&[ColumnValues::Null], 1);
-        assert_eq!(refusal(&full), "Excel worksheet row limit reached. Export CSV instead.");
+        assert_eq!(
+            refusal(&full),
+            "Excel worksheet row limit reached. Export CSV instead."
+        );
     }
 
     #[test]
@@ -690,11 +831,28 @@ mod tests {
     /// workbook, by its number format: digits, or a serial of the 1900 calendar.
     fn shown(xf: usize, value: f64) -> String {
         let styles = roxmltree::Document::parse(STYLES).unwrap();
-        let formats = styles.descendants().find(|n| n.has_tag_name(("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "cellXfs"))).unwrap();
-        let id = formats.children().filter(|n| n.is_element()).nth(xf).unwrap().attribute("numFmtId").unwrap();
-        let format = styles.descendants()
-            .find(|n| n.tag_name().name() == "numFmt" && n.attribute("numFmtId") == Some(id)).unwrap()
-            .attribute("formatCode").unwrap();
+        let formats = styles
+            .descendants()
+            .find(|n| {
+                n.has_tag_name((
+                    "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+                    "cellXfs",
+                ))
+            })
+            .unwrap();
+        let id = formats
+            .children()
+            .filter(|n| n.is_element())
+            .nth(xf)
+            .unwrap()
+            .attribute("numFmtId")
+            .unwrap();
+        let format = styles
+            .descendants()
+            .find(|n| n.tag_name().name() == "numFmt" && n.attribute("numFmtId") == Some(id))
+            .unwrap()
+            .attribute("formatCode")
+            .unwrap();
         if format.starts_with('0') {
             let scale = format.split_once('.').map_or(0, |(_, zeros)| zeros.len());
             return format!("{value:.scale$}");
@@ -704,13 +862,19 @@ mod tests {
         let mut text = String::new();
         if format.starts_with("yyyy-mm-dd") {
             assert_ne!(day, 60, "1900-02-29 is no date");
-            let date = chrono::NaiveDate::from_ymd_opt(1899, 12, 31).unwrap() + chrono::Days::new((day - i64::from(day > 60)) as u64);
+            let date = chrono::NaiveDate::from_ymd_opt(1899, 12, 31).unwrap()
+                + chrono::Days::new((day - i64::from(day > 60)) as u64);
             text += &date.format("%Y-%m-%d").to_string();
         }
         if format.contains("hh:mm:ss") {
             let seconds = millis / 1000;
             let gap = if text.is_empty() { "" } else { " " };
-            text += &format!("{gap}{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
+            text += &format!(
+                "{gap}{:02}:{:02}:{:02}",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            );
         }
         if format.ends_with(".000") {
             text += &format!(".{:03}", millis % 1000);
@@ -723,20 +887,41 @@ mod tests {
     /// A decimal as SQL Server prints it, often near the 15 digits Excel keeps.
     fn number() -> impl Strategy<Value = String> {
         let whole = prop_oneof![Just("0".to_string()), "[1-9][0-9]{0,8}", "[1-9][0-9]{0,37}"];
-        let fraction = prop_oneof![Just(String::new()), "\\.0{1,4}", "\\.[0-9]{1,8}", "\\.[0-9]{1,38}"];
+        let fraction = prop_oneof![
+            Just(String::new()),
+            "\\.0{1,4}",
+            "\\.[0-9]{1,8}",
+            "\\.[0-9]{1,38}"
+        ];
         ("-?", whole, fraction).prop_map(|(sign, whole, fraction)| sign + &whole + &fraction)
     }
 
     /// A date, a time, both, or both with an offset, at every SQL scale.
     fn temporal() -> impl Strategy<Value = String> {
-        let day = |from, to| (chrono::NaiveDate::from_ymd_opt(from, 1, 1).unwrap(), chrono::NaiveDate::from_ymd_opt(to, 12, 31).unwrap());
+        let day = |from, to| {
+            (
+                chrono::NaiveDate::from_ymd_opt(from, 1, 1).unwrap(),
+                chrono::NaiveDate::from_ymd_opt(to, 12, 31).unwrap(),
+            )
+        };
         let date = |(from, to): (chrono::NaiveDate, chrono::NaiveDate)| {
-            (0..=(to - from).num_days()).prop_map(move |days| (from + chrono::Duration::days(days)).to_string())
+            (0..=(to - from).num_days())
+                .prop_map(move |days| (from + chrono::Duration::days(days)).to_string())
         };
         // Around the day Excel makes up, the ordinary years, and all of them.
-        let date = prop_oneof![date(day(1899, 1900)), date(day(1950, 2050)), date(day(1, 9999))];
-        let fraction = prop_oneof![Just(String::new()), "\\.[0-9]{1,3}", "\\.[0-9]{3}0{1,4}", "\\.[0-9]{4,7}"];
-        let clock = (0..24u32, 0..60u32, 0..60u32, fraction).prop_map(|(h, m, s, f)| format!("{h:02}:{m:02}:{s:02}{f}"));
+        let date = prop_oneof![
+            date(day(1899, 1900)),
+            date(day(1950, 2050)),
+            date(day(1, 9999))
+        ];
+        let fraction = prop_oneof![
+            Just(String::new()),
+            "\\.[0-9]{1,3}",
+            "\\.[0-9]{3}0{1,4}",
+            "\\.[0-9]{4,7}"
+        ];
+        let clock = (0..24u32, 0..60u32, 0..60u32, fraction)
+            .prop_map(|(h, m, s, f)| format!("{h:02}:{m:02}:{s:02}{f}"));
         (date, clock, 0..4).prop_map(|(date, clock, parts)| match parts {
             0 => date,
             1 => clock,

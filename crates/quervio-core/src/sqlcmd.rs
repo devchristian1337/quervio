@@ -623,15 +623,21 @@ mod tests {
     fn go_identifier_go_zero_and_signed_go_match_batch_semantics() {
         let go_col = prepare("SELECT\n  go AS alias\nFROM dbo.T", None, 0, false).unwrap();
         assert_eq!(go_col.steps.len(), 1);
-        assert!(matches!(&go_col.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.contains("go AS alias")));
+        assert!(
+            matches!(&go_col.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.contains("go AS alias"))
+        );
 
         let go_zero = prepare("SELECT 1\nGO 0\nSELECT 2", None, 0, false).unwrap();
         assert_eq!(go_zero.steps.len(), 1);
-        assert!(matches!(&go_zero.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.trim() == "SELECT 2"));
+        assert!(
+            matches!(&go_zero.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.trim() == "SELECT 2")
+        );
 
         let go_signed = prepare("SELECT 1\nGO +2", None, 0, false).unwrap();
         assert_eq!(go_signed.steps.len(), 1);
-        assert!(matches!(&go_signed.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.contains("GO +2")));
+        assert!(
+            matches!(&go_signed.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.contains("GO +2"))
+        );
     }
 
     #[test]

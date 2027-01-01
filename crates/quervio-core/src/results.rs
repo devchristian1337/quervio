@@ -210,7 +210,13 @@ impl ResultSet {
         render: impl Fn(StoredRow, &mut String) + Sync,
         mut write: impl FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.render_pieces(rows, 0, |_, row, piece| render(row, piece), |piece| piece, |piece| write(&piece))
+        self.render_pieces(
+            rows,
+            0,
+            |_, row, piece| render(row, piece),
+            |piece| piece,
+            |piece| write(&piece),
+        )
     }
 
     /// `render_rows` where each piece also goes through `finish` on the core
@@ -339,7 +345,9 @@ impl ResultSet {
                     // Numbers compare as numbers; text that does not parse goes after them, by text.
                     let mut keyed: Vec<(Option<f64>, &str, u32)> = values
                         .into_par_iter()
-                        .map(|(text, row)| (text.parse::<f64>().ok().filter(|n| !n.is_nan()), text, row))
+                        .map(|(text, row)| {
+                            (text.parse::<f64>().ok().filter(|n| !n.is_nan()), text, row)
+                        })
                         .collect();
                     keyed.par_sort_unstable_by(|a, b| {
                         let ordering = match (a.0, b.0) {
@@ -416,10 +424,9 @@ impl ResultSet {
 
     /// The Segment new rows go into, started when the last one is full.
     fn open_segment(&mut self) -> usize {
-        let full = self
-            .segments
-            .last()
-            .is_none_or(|segment| segment.rows >= SEGMENT_ROWS || segment.text.len() >= SEGMENT_TEXT);
+        let full = self.segments.last().is_none_or(|segment| {
+            segment.rows >= SEGMENT_ROWS || segment.text.len() >= SEGMENT_TEXT
+        });
         if full {
             self.segments.push(Segment {
                 first_row: self.rows,
@@ -440,7 +447,10 @@ impl ResultSet {
         for column in 0..width {
             let start = segment.text.len();
             // A short row still fills every column, as RowChunk::end_row does.
-            match row.get(column).and_then(|value| write_value(value, &mut segment.text)) {
+            match row
+                .get(column)
+                .and_then(|value| write_value(value, &mut segment.text))
+            {
                 None => self.nulls.set(base_cell + column),
                 Some(_) if segment.text.len() - start > max_cell_bytes => {
                     let mut cut = start + max_cell_bytes;
@@ -541,7 +551,9 @@ impl ResultSet {
             .filter(|&[column, row]| column < width && row < self.rows)
             .map(|[column, row]| row * width + column);
         let matches = |&index: &usize| {
-            let text = self.cell_text(self.stored(index / width), index % width).unwrap_or("NULL");
+            let text = self
+                .cell_text(self.stored(index / width), index % width)
+                .unwrap_or("NULL");
             contains_folded(text, &needle)
         };
         let nearby = FIND_NEARBY_ROWS * width;
@@ -562,13 +574,20 @@ impl ResultSet {
                 let in_matching_row = |cells: Range<usize>| {
                     (cells.start / width..cells.end.div_ceil(width))
                         .filter(|&row| rows.get(self.stored(row)))
-                        .map(move |row| (row * width).max(cells.start)..((row + 1) * width).min(cells.end))
+                        .map(move |row| {
+                            (row * width).max(cells.start)..((row + 1) * width).min(cells.end)
+                        })
                 };
                 if backwards {
-                    let last = |cells| in_matching_row(cells).rev().find_map(|mut row| row.rfind(matches));
+                    let last = |cells| {
+                        in_matching_row(cells)
+                            .rev()
+                            .find_map(|mut row| row.rfind(matches))
+                    };
                     last(0..split).or_else(|| last(split..cells))
                 } else {
-                    let first = |cells| in_matching_row(cells).find_map(|mut row| row.find(matches));
+                    let first =
+                        |cells| in_matching_row(cells).find_map(|mut row| row.find(matches));
                     first(split..cells).or_else(|| first(0..split))
                 }?
             }
@@ -637,7 +656,11 @@ impl ResultSet {
 
     /// A selection in displayed order. Keep ranges compact even for millions
     /// of selected rows; clamp and merge them before accessing stored cells.
-    pub fn selection(&self, rows: &[Range<usize>], columns: &[Range<usize>]) -> ResultSelection<'_> {
+    pub fn selection(
+        &self,
+        rows: &[Range<usize>],
+        columns: &[Range<usize>],
+    ) -> ResultSelection<'_> {
         ResultSelection {
             set: self,
             rows: selection_ranges(rows, self.row_count()),
@@ -782,7 +805,11 @@ impl ResultSelection<'_> {
 // ambiguous text rather than silently changing values used in data round trips.
 fn is_spreadsheet_formula(text: &str) -> bool {
     // Most cells start with a letter or a digit.
-    if text.as_bytes().first().is_none_or(u8::is_ascii_alphanumeric) {
+    if text
+        .as_bytes()
+        .first()
+        .is_none_or(u8::is_ascii_alphanumeric)
+    {
         return false;
     }
     let text = text.trim_start_matches(|c: char| {
@@ -838,8 +865,10 @@ impl Segment {
         // Only these two other characters lowercase to ASCII ones (to `k` and
         // `i` with a dot), so an ASCII needle is otherwise found by its bytes.
         let bytes_suffice = needle.is_ascii()
-            && !(needle.contains('k') && memchr::memmem::find(self.text.as_bytes(), "\u{212a}".as_bytes()).is_some())
-            && !(needle.contains('i') && memchr::memmem::find(self.text.as_bytes(), "\u{130}".as_bytes()).is_some());
+            && !(needle.contains('k')
+                && memchr::memmem::find(self.text.as_bytes(), "\u{212a}".as_bytes()).is_some())
+            && !(needle.contains('i')
+                && memchr::memmem::find(self.text.as_bytes(), "\u{130}".as_bytes()).is_some());
         if !bytes_suffice {
             for row in 0..self.rows {
                 let mut cells = row * width..(row + 1) * width;
@@ -872,8 +901,16 @@ impl Segment {
 /// lowercase ASCII, in any case.
 fn find_ignore_ascii_case(text: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     // Look for the needle's least common byte, so few places need a check.
-    let rarity = |byte: u8| COMMON_BYTES.iter().position(|&common| common == byte).unwrap_or(COMMON_BYTES.len());
-    let (offset, &rare) = needle.iter().enumerate().max_by_key(|(_, byte)| rarity(**byte))?;
+    let rarity = |byte: u8| {
+        COMMON_BYTES
+            .iter()
+            .position(|&common| common == byte)
+            .unwrap_or(COMMON_BYTES.len())
+    };
+    let (offset, &rare) = needle
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, byte)| rarity(**byte))?;
     let last = text.len().checked_sub(needle.len())?;
     // Where the rare byte of a match can be.
     let end = last + offset + 1;
@@ -966,7 +1003,11 @@ impl<'a> Decimal<'a> {
         let fraction = fraction.trim_end_matches('0');
         // -0 and 0 are the same number.
         let negative = negative && !(integer.is_empty() && fraction.is_empty());
-        Some(Self { negative, integer, fraction })
+        Some(Self {
+            negative,
+            integer,
+            fraction,
+        })
     }
 
     fn magnitude(&self, other: &Self) -> Ordering {
@@ -1012,7 +1053,11 @@ fn offset_instant(text: &str) -> Option<(i64, &str)> {
     let (offset_hours, offset_minutes) = offset[1..].split_once(':')?;
     let offset = sign * (number(offset_hours)? * 60 + number(offset_minutes)?);
     let mut date = date.split('-');
-    let (year, month, day) = (number(date.next()?)?, number(date.next()?)?, number(date.next()?)?);
+    let (year, month, day) = (
+        number(date.next()?)?,
+        number(date.next()?)?,
+        number(date.next()?)?,
+    );
     if date.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
@@ -1021,7 +1066,11 @@ fn offset_instant(text: &str) -> Option<(i64, &str)> {
         return None;
     }
     let mut clock = clock.split(':');
-    let (hours, minutes, seconds) = (number(clock.next()?)?, number(clock.next()?)?, number(clock.next()?)?);
+    let (hours, minutes, seconds) = (
+        number(clock.next()?)?,
+        number(clock.next()?)?,
+        number(clock.next()?)?,
+    );
     if clock.next().is_some() {
         return None;
     }
@@ -1230,7 +1279,10 @@ fn markdown_cell(text: &str) -> String {
 
 fn push_markdown_cell(text: &str, out: &mut String) {
     // Most cells have nothing to escape.
-    if !text.bytes().any(|byte| matches!(byte, b'|' | b'\\' | b'\r' | b'\n')) {
+    if !text
+        .bytes()
+        .any(|byte| matches!(byte, b'|' | b'\\' | b'\r' | b'\n'))
+    {
         out.push_str(text);
         return;
     }
@@ -1340,13 +1392,41 @@ mod tests {
     /// NULL, empty, quotes, letters whose lowercase is another length or ASCII.
     fn awkward(rows: usize) -> ResultSet {
         const TEXTS: [&str; 20] = [
-            "", "null", "NULL", "Rossi", "ROSSI", "rossi", "Forlì", "FORLÌ", "\u{212a}elvin", "\u{130}zmir",
-            "Straße", "ΣΑΣ", "a|b\\|c\\", "one\r\ntwo\nthree\r", "say \"hi\"", "\\N", "customer 0001",
-            "Customer 0002", "日本語", "x\0y",
+            "",
+            "null",
+            "NULL",
+            "Rossi",
+            "ROSSI",
+            "rossi",
+            "Forlì",
+            "FORLÌ",
+            "\u{212a}elvin",
+            "\u{130}zmir",
+            "Straße",
+            "ΣΑΣ",
+            "a|b\\|c\\",
+            "one\r\ntwo\nthree\r",
+            "say \"hi\"",
+            "\\N",
+            "customer 0001",
+            "Customer 0002",
+            "日本語",
+            "x\0y",
         ];
-        let kinds = [ColumnKind::Number, ColumnKind::Text, ColumnKind::Text, ColumnKind::Date];
+        let kinds = [
+            ColumnKind::Number,
+            ColumnKind::Text,
+            ColumnKind::Text,
+            ColumnKind::Date,
+        ];
         let mut set = ResultSet::new(
-            kinds.iter().map(|&kind| ResultColumn { name: "Col|umn".into(), kind }).collect(),
+            kinds
+                .iter()
+                .map(|&kind| ResultColumn {
+                    name: "Col|umn".into(),
+                    kind,
+                })
+                .collect(),
         );
         let text = |value: &str| ColumnValues::String(SqlString::from_utf8_string(value.into()));
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -1355,22 +1435,47 @@ mod tests {
             seed ^= seed >> 7;
             seed ^= seed << 17;
             let pick = |shift: u32| TEXTS[(seed >> shift) as usize % TEXTS.len()];
-            let null = |shift: u32, value| if (seed >> shift).is_multiple_of(9) { ColumnValues::Null } else { value };
+            let null = |shift: u32, value| {
+                if (seed >> shift).is_multiple_of(9) {
+                    ColumnValues::Null
+                } else {
+                    value
+                }
+            };
             set.push_row(
                 &[
                     null(3, ColumnValues::Int((seed % 500) as i32 - 250)),
                     null(11, text(pick(17))),
                     text(&format!("{} {}", pick(29), row % 700)),
-                    null(23, text(&format!("2024-{:02}-{:02}", seed % 12 + 1, seed % 28 + 1))),
+                    null(
+                        23,
+                        text(&format!("2024-{:02}-{:02}", seed % 12 + 1, seed % 28 + 1)),
+                    ),
                 ],
                 1000,
             );
         }
         // One cell only, far from both ends.
         if rows > 10_000 {
-            set.push_row(&[ColumnValues::Null, text("a Needle once"), text(""), ColumnValues::Null], 1000);
+            set.push_row(
+                &[
+                    ColumnValues::Null,
+                    text("a Needle once"),
+                    text(""),
+                    ColumnValues::Null,
+                ],
+                1000,
+            );
             for _ in 0..3000 {
-                set.push_row(&[ColumnValues::Int(1), text("nee"), text("dle"), ColumnValues::Null], 1000);
+                set.push_row(
+                    &[
+                        ColumnValues::Int(1),
+                        text("nee"),
+                        text("dle"),
+                        ColumnValues::Null,
+                    ],
+                    1000,
+                );
             }
         }
         set
@@ -1383,21 +1488,57 @@ mod tests {
         for by in [None, Some((1, SortDirection::Descending))] {
             set.sort(by);
             for query in [
-                "needle", "NEEDLE", "nul", "NULL", "k", "kelvin", "\u{212a}", "i", "izmir", "\u{130}z", "i\u{307}", "forlì",
-                "LÌ", "ß", "σας", "σασ", "日本", "\"", "\0", "customer 0002 69", "-250", "neednee", "absent",
+                "needle",
+                "NEEDLE",
+                "nul",
+                "NULL",
+                "k",
+                "kelvin",
+                "\u{212a}",
+                "i",
+                "izmir",
+                "\u{130}z",
+                "i\u{307}",
+                "forlì",
+                "LÌ",
+                "ß",
+                "σας",
+                "σασ",
+                "日本",
+                "\"",
+                "\0",
+                "customer 0002 69",
+                "-250",
+                "neednee",
+                "absent",
             ] {
                 let width = set.columns.len();
                 let folded = fold_case(query);
                 let hits: Vec<usize> = (0..set.rows * width)
                     .filter(|index| {
-                        let text = set.cell_text(set.stored(index / width), index % width).unwrap_or("NULL");
+                        let text = set
+                            .cell_text(set.stored(index / width), index % width)
+                            .unwrap_or("NULL");
                         text.contains(folded.as_ref()) || fold_case(text).contains(folded.as_ref())
                     })
                     .collect();
-                for after in [None, Some([0, 0]), Some([1, 5000]), Some([3, 12_345]), Some([2, last]), Some([3, last])] {
+                for after in [
+                    None,
+                    Some([0, 0]),
+                    Some([1, 5000]),
+                    Some([3, 12_345]),
+                    Some([2, last]),
+                    Some([3, last]),
+                ] {
                     let at = after.map(|[column, row]| row * width + column);
-                    let next = hits.iter().find(|&&hit| at.is_none_or(|at| hit > at)).or(hits.first());
-                    let previous = hits.iter().rfind(|&&hit| at.is_none_or(|at| hit < at)).or(hits.last());
+                    let next = hits
+                        .iter()
+                        .find(|&&hit| at.is_none_or(|at| hit > at))
+                        .or(hits.first());
+                    let previous = hits
+                        .iter()
+                        .rfind(|&&hit| at.is_none_or(|at| hit < at))
+                        .or(hits.last());
                     for (backwards, expected) in [(false, next), (true, previous)] {
                         assert_eq!(
                             set.find_cell(query, after, backwards),
@@ -1412,7 +1553,9 @@ mod tests {
 
     #[test]
     fn only_two_other_characters_lowercase_to_ascii() {
-        let found: Vec<char> = ('\u{80}'..=char::MAX).filter(|c| c.to_lowercase().any(|l| l.is_ascii())).collect();
+        let found: Vec<char> = ('\u{80}'..=char::MAX)
+            .filter(|c| c.to_lowercase().any(|l| l.is_ascii()))
+            .collect();
         assert_eq!(found, ['\u{130}', '\u{212a}']);
     }
 
@@ -1422,12 +1565,18 @@ mod tests {
         for column in 1..4 {
             for direction in [SortDirection::Ascending, SortDirection::Descending] {
                 let mut expected: Vec<usize> = (0..set.row_count()).collect();
-                expected.sort_by(|&a, &b| match (set.cell_text(a, column), set.cell_text(b, column)) {
-                    (Some(a), Some(b)) => {
-                        let ordering = fold_case(a).cmp(&fold_case(b)).then_with(|| a.cmp(b));
-                        if direction == SortDirection::Ascending { ordering } else { ordering.reverse() }
+                expected.sort_by(|&a, &b| {
+                    match (set.cell_text(a, column), set.cell_text(b, column)) {
+                        (Some(a), Some(b)) => {
+                            let ordering = fold_case(a).cmp(&fold_case(b)).then_with(|| a.cmp(b));
+                            if direction == SortDirection::Ascending {
+                                ordering
+                            } else {
+                                ordering.reverse()
+                            }
+                        }
+                        (a, b) => a.is_none().cmp(&b.is_none()),
                     }
-                    (a, b) => a.is_none().cmp(&b.is_none()),
                 });
                 set.sort(Some((column, direction)));
                 let shown: Vec<usize> = (0..set.row_count()).map(|row| set.stored(row)).collect();
@@ -1441,15 +1590,24 @@ mod tests {
         let mut set = awkward(20_000);
         set.sort(Some((2, SortDirection::Ascending)));
         let cells = |row: usize, null: &str, change: fn(&str) -> String| -> Vec<String> {
-            (0..4).map(|column| set.cell_text(set.stored(row), column).map_or(null.into(), change)).collect()
+            (0..4)
+                .map(|column| {
+                    set.cell_text(set.stored(row), column)
+                        .map_or(null.into(), change)
+                })
+                .collect()
         };
         let ranges = [0..3, 9_000..21_500, usize::MAX - 1..usize::MAX];
         let rows = || (0..3).chain(9_000..21_500);
 
-        let text: String = rows().map(|row| cells(row, "NULL", str::to_string).join("\t") + "\r\n").collect();
+        let text: String = rows()
+            .map(|row| cells(row, "NULL", str::to_string).join("\t") + "\r\n")
+            .collect();
         assert!(set.selection(&ranges, &[0..9]).copy_text(false) == text);
 
-        let markdown: String = rows().map(|row| format!("| {} |\n", cells(row, "NULL", markdown_cell).join(" | "))).collect();
+        let markdown: String = rows()
+            .map(|row| format!("| {} |\n", cells(row, "NULL", markdown_cell).join(" | ")))
+            .collect();
         let copied = set.selection(&ranges, &[0..9]).markdown();
         assert!(copied.splitn(3, '\n').nth(2) == Some(&markdown));
 
@@ -1590,7 +1748,11 @@ mod tests {
         let mut out = Vec::new();
         let error = data.write_csv(&mut out).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert!(out.is_empty(), "wrote partial bytes: {:?}", String::from_utf8_lossy(&out));
+        assert!(
+            out.is_empty(),
+            "wrote partial bytes: {:?}",
+            String::from_utf8_lossy(&out)
+        );
     }
 
     #[test]
@@ -1683,7 +1845,8 @@ mod tests {
 
         data.sort(Some((0, SortDirection::Descending)));
         assert_eq!(
-            data.selection(&[0..1, 2..3], &[0..1, 2..3]).copy_text(false),
+            data.selection(&[0..1, 2..3], &[0..1, 2..3])
+                .copy_text(false),
             "7\t9\r\n1\t3\r\n"
         );
     }
@@ -1692,10 +1855,7 @@ mod tests {
     fn copy_selections_merge_duplicates_and_ignore_invalid_ranges() {
         let data = set();
         let reversed = Range { start: 2, end: 1 };
-        let selected = data.selection(
-            &[2..99, 0..1, 0..1, reversed, 9..10],
-            &[1..99, 0..1, 1..2],
-        );
+        let selected = data.selection(&[2..99, 0..1, 0..1, reversed, 9..10], &[1..99, 0..1, 1..2]);
         assert_eq!((selected.row_count(), selected.column_count()), (2, 2));
         assert_eq!(
             selected.copy_text(true),
@@ -1713,13 +1873,19 @@ mod tests {
         }]);
         for value in values {
             data.push_row(
-                &[ColumnValues::String(SqlString::from_utf8_string((*value).into()))],
+                &[ColumnValues::String(SqlString::from_utf8_string(
+                    (*value).into(),
+                ))],
                 100,
             );
         }
         data.sort(Some((0, direction)));
         (0..values.len())
-            .map(|row| data.copy_text(row..row + 1, 0..1, false).trim_end().to_string())
+            .map(|row| {
+                data.copy_text(row..row + 1, 0..1, false)
+                    .trim_end()
+                    .to_string()
+            })
             .collect()
     }
 
@@ -1727,17 +1893,41 @@ mod tests {
     fn large_and_precise_numbers_sort_exactly() {
         assert_eq!(
             sorted_numbers(
-                &["1234567890123456790", "1234567890123456789", "1234567890123456788"],
+                &[
+                    "1234567890123456790",
+                    "1234567890123456789",
+                    "1234567890123456788"
+                ],
                 SortDirection::Ascending
             ),
-            ["1234567890123456788", "1234567890123456789", "1234567890123456790"]
+            [
+                "1234567890123456788",
+                "1234567890123456789",
+                "1234567890123456790"
+            ]
         );
         assert_eq!(
             sorted_numbers(
-                &["0.10000000000000000000000000000000000002", "0.1", "-0.5", "-12", "0", "-0.00", "007.50"],
+                &[
+                    "0.10000000000000000000000000000000000002",
+                    "0.1",
+                    "-0.5",
+                    "-12",
+                    "0",
+                    "-0.00",
+                    "007.50"
+                ],
                 SortDirection::Ascending
             ),
-            ["-12", "-0.5", "0", "-0.00", "0.1", "0.10000000000000000000000000000000000002", "007.50"]
+            [
+                "-12",
+                "-0.5",
+                "0",
+                "-0.00",
+                "0.1",
+                "0.10000000000000000000000000000000000002",
+                "007.50"
+            ]
         );
         assert_eq!(
             sorted_numbers(&["2", "10", "-3"], SortDirection::Descending),
@@ -1758,7 +1948,9 @@ mod tests {
             "2024-01-01 08:00:00.1000000 +00:00",
         ] {
             data.push_row(
-                &[ColumnValues::String(SqlString::from_utf8_string(value.into()))],
+                &[ColumnValues::String(SqlString::from_utf8_string(
+                    value.into(),
+                ))],
                 100,
             );
         }
@@ -1917,7 +2109,13 @@ mod tests {
         let shown: Vec<_> = (0..5).map(|row| set.cell(row, 0).unwrap().text).collect();
         assert_eq!(
             shown,
-            [Some("2".into()), Some("10".into()), Some("1x".into()), Some("abc".into()), None]
+            [
+                Some("2".into()),
+                Some("10".into()),
+                Some("1x".into()),
+                Some("abc".into()),
+                None
+            ]
         );
     }
 
@@ -1941,7 +2139,14 @@ mod tests {
         set.append(&mut chunk);
         assert_eq!(set.row_count(), rows);
         assert!(set.segments.len() >= 3);
-        for row in [0, 1, SEGMENT_ROWS - 1, SEGMENT_ROWS, SEGMENT_ROWS + 1, rows - 1] {
+        for row in [
+            0,
+            1,
+            SEGMENT_ROWS - 1,
+            SEGMENT_ROWS,
+            SEGMENT_ROWS + 1,
+            rows - 1,
+        ] {
             let expected = (row % 7 != 0).then(|| row.to_string());
             assert_eq!(set.cell(row, 0).unwrap().text, expected, "row {row}");
         }
@@ -1990,10 +2195,18 @@ mod tests {
 
     /// Checks that sorting a column of `values`, each text with what it is
     /// worth, shows them as a stable sort by worth does, NULLs last.
-    fn sorts_by_worth<W: Ord>(kind: ColumnKind, values: &[Option<(String, W)>]) -> Result<(), TestCaseError> {
-        let mut set = ResultSet::new(vec![ResultColumn { name: "V".into(), kind }]);
+    fn sorts_by_worth<W: Ord>(
+        kind: ColumnKind,
+        values: &[Option<(String, W)>],
+    ) -> Result<(), TestCaseError> {
+        let mut set = ResultSet::new(vec![ResultColumn {
+            name: "V".into(),
+            kind,
+        }]);
         for value in values {
-            let text = |(text, _): &(String, W)| ColumnValues::String(SqlString::from_utf8_string(text.clone()));
+            let text = |(text, _): &(String, W)| {
+                ColumnValues::String(SqlString::from_utf8_string(text.clone()))
+            };
             set.push_row(&[value.as_ref().map_or(ColumnValues::Null, text)], 1000);
         }
         for direction in [SortDirection::Ascending, SortDirection::Descending] {
@@ -2017,15 +2230,28 @@ mod tests {
     /// f64 cannot tell them apart.
     fn exact_number() -> impl Strategy<Value = (String, i128)> {
         const SCALE: u32 = 19;
-        let near = select(vec![0, 10i128.pow(SCALE), 1234567890123456789 * 10i128.pow(SCALE), 10i128.pow(37)]);
+        let near = select(vec![
+            0,
+            10i128.pow(SCALE),
+            1234567890123456789 * 10i128.pow(SCALE),
+            10i128.pow(37),
+        ]);
         let worth = prop_oneof![
-            (near, -3..=3i128, select(vec![1, 10i128.pow(SCALE)])).prop_map(|(near, step, unit)| near + step * unit),
+            (near, -3..=3i128, select(vec![1, 10i128.pow(SCALE)]))
+                .prop_map(|(near, step, unit)| near + step * unit),
             -(10i128.pow(38) - 1)..10i128.pow(38),
         ];
         (worth, any::<bool>(), 0..3usize, any::<bool>()).prop_map(|(worth, negate, zeros, trim)| {
             let worth = if negate { -worth } else { worth };
-            let (whole, fraction) = (worth.unsigned_abs() / 10u128.pow(SCALE), worth.unsigned_abs() % 10u128.pow(SCALE));
-            let sign = if worth < 0 || (worth == 0 && negate) { "-" } else { "" };
+            let (whole, fraction) = (
+                worth.unsigned_abs() / 10u128.pow(SCALE),
+                worth.unsigned_abs() % 10u128.pow(SCALE),
+            );
+            let sign = if worth < 0 || (worth == 0 && negate) {
+                "-"
+            } else {
+                ""
+            };
             let mut text = format!("{sign}{}{whole}.{fraction:019}", "0".repeat(zeros));
             if trim {
                 text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
@@ -2037,10 +2263,21 @@ mod tests {
     /// A datetimeoffset(7) as the grid shows it, worth its UTC instant in
     /// units of 100 ns. Few instants and many offsets, so local times mislead.
     fn offset_time() -> impl Strategy<Value = (String, i128)> {
-        let date = |year, month, day| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap().and_time(chrono::NaiveTime::MIN);
-        let near = select(vec![date(2024, 1, 1), date(2024, 3, 1), date(2023, 3, 1), date(1900, 3, 1), date(2000, 2, 29)]);
+        let date = |year, month, day| {
+            chrono::NaiveDate::from_ymd_opt(year, month, day)
+                .unwrap()
+                .and_time(chrono::NaiveTime::MIN)
+        };
+        let near = select(vec![
+            date(2024, 1, 1),
+            date(2024, 3, 1),
+            date(2023, 3, 1),
+            date(1900, 3, 1),
+            date(2000, 2, 29),
+        ]);
         let seconds = prop_oneof![-3..=3i64, -90_000..=90_000i64];
-        let anywhere = (0..3_652_000 * 86_400i64).prop_map(move |seconds| date(1, 1, 2) + chrono::Duration::seconds(seconds));
+        let anywhere = (0..3_652_000 * 86_400i64)
+            .prop_map(move |seconds| date(1, 1, 2) + chrono::Duration::seconds(seconds));
         let utc = prop_oneof![
             3 => (near, seconds).prop_map(|(near, seconds)| near + chrono::Duration::seconds(seconds)),
             1 => anywhere,
@@ -2050,8 +2287,14 @@ mod tests {
             let local = utc + chrono::Duration::minutes(offset);
             let sign = if offset < 0 { '-' } else { '+' };
             let (hours, minutes) = (offset.abs() / 60, offset.abs() % 60);
-            let text = format!("{}.{ticks:07} {sign}{hours:02}:{minutes:02}", local.format("%Y-%m-%d %H:%M:%S"));
-            (text, i128::from(utc.and_utc().timestamp()) * 10_000_000 + i128::from(ticks))
+            let text = format!(
+                "{}.{ticks:07} {sign}{hours:02}:{minutes:02}",
+                local.format("%Y-%m-%d %H:%M:%S")
+            );
+            (
+                text,
+                i128::from(utc.and_utc().timestamp()) * 10_000_000 + i128::from(ticks),
+            )
         })
     }
 

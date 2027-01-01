@@ -271,10 +271,16 @@ mod tests {
         fn time(time: NaiveTime, scale: u8) -> SqlTime {
             let seconds = u64::from(time.num_seconds_from_midnight());
             let ticks = seconds * TICKS_PER_SECOND + u64::from(time.nanosecond()) / 100;
-            SqlTime { time_nanoseconds: ticks, scale }
+            SqlTime {
+                time_nanoseconds: ticks,
+                scale,
+            }
         }
         fn datetime2(value: NaiveDateTime, scale: u8) -> SqlDateTime2 {
-            SqlDateTime2 { days: days_since(1, value.date()), time: time(value.time(), scale) }
+            SqlDateTime2 {
+                days: days_since(1, value.date()),
+                time: time(value.time(), scale),
+            }
         }
 
         let cases: Vec<Case> = serde_json::from_str(include_str!("format/cases.json")).unwrap();
@@ -287,15 +293,21 @@ mod tests {
                 "smallint" => ColumnValues::SmallInt(v.parse().unwrap()),
                 "int" => ColumnValues::Int(v.parse().unwrap()),
                 "bigint" => ColumnValues::BigInt(v.parse().unwrap()),
-                "decimal" => ColumnValues::Decimal(DecimalParts::from_string(v, 38, case.scale).unwrap()),
+                "decimal" => {
+                    ColumnValues::Decimal(DecimalParts::from_string(v, 38, case.scale).unwrap())
+                }
                 "money" => {
                     let scaled: i64 = v.parse().unwrap();
                     ColumnValues::Money(SqlMoney::from((scaled as i32, (scaled >> 32) as i32)))
                 }
-                "smallmoney" => ColumnValues::SmallMoney(SqlSmallMoney::from(v.parse::<i32>().unwrap())),
+                "smallmoney" => {
+                    ColumnValues::SmallMoney(SqlSmallMoney::from(v.parse::<i32>().unwrap()))
+                }
                 "float" => ColumnValues::Float(v.parse().unwrap()),
                 "real" => ColumnValues::Real(v.parse().unwrap()),
-                "date" => ColumnValues::Date(SqlDate::create(days_since(1, v.parse().unwrap())).unwrap()),
+                "date" => {
+                    ColumnValues::Date(SqlDate::create(days_since(1, v.parse().unwrap())).unwrap())
+                }
                 "smalldatetime" => {
                     let value: NaiveDateTime = v.parse().unwrap();
                     ColumnValues::SmallDateTime(SqlSmallDateTime {
@@ -303,7 +315,10 @@ mod tests {
                         time: (value.num_seconds_from_midnight() / 60) as u16,
                     })
                 }
-                "datetime" => ColumnValues::DateTime(SqlDateTime { days: case.days, time: case.ticks }),
+                "datetime" => ColumnValues::DateTime(SqlDateTime {
+                    days: case.days,
+                    time: case.ticks,
+                }),
                 "datetime2" => ColumnValues::DateTime2(datetime2(v.parse().unwrap(), case.scale)),
                 "datetimeoffset" => {
                     let value = DateTime::parse_from_rfc3339(v).unwrap();
@@ -315,12 +330,20 @@ mod tests {
                 "time" => ColumnValues::Time(time(v.parse().unwrap(), case.scale)),
                 "uniqueidentifier" => ColumnValues::Uuid(v.parse().unwrap()),
                 "varbinary" => ColumnValues::Bytes(
-                    (0..v.len()).step_by(2).map(|at| u8::from_str_radix(&v[at..at + 2], 16).unwrap()).collect(),
+                    (0..v.len())
+                        .step_by(2)
+                        .map(|at| u8::from_str_radix(&v[at..at + 2], 16).unwrap())
+                        .collect(),
                 ),
                 "nvarchar" => ColumnValues::String(SqlString::from_utf8_string(v.into())),
                 other => panic!("no such type in the cases: {other}"),
             };
-            assert_eq!(text(value).as_deref(), Some(case.text.as_str()), "{} {v}", case.r#type);
+            assert_eq!(
+                text(value).as_deref(),
+                Some(case.text.as_str()),
+                "{} {v}",
+                case.r#type
+            );
         }
     }
 

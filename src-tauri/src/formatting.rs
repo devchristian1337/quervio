@@ -11,6 +11,6 @@ use crate::explorer::{CommandResult, message};
 #[tauri::command]
 pub async fn format_sql(batches: Vec<String>, style: Style) -> CommandResult<Vec<Formatted>> {
     tokio::task::spawn_blocking(move || format_batches(&batches, style))
-    .await
-    .map_err(message)?
+        .await
+        .map_err(message)?
 }

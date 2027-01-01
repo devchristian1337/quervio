@@ -409,7 +409,9 @@ async fn server_transactions(spid: &str) -> Option<String> {
     let mut other = open().await;
     let table = other
         .query_table(
-            &format!("SELECT open_transaction_count FROM sys.dm_exec_sessions WHERE session_id = {spid}"),
+            &format!(
+                "SELECT open_transaction_count FROM sys.dm_exec_sessions WHERE session_id = {spid}"
+            ),
             1,
         )
         .await
@@ -418,21 +420,42 @@ async fn server_transactions(spid: &str) -> Option<String> {
 }
 
 async fn spid(session: &mut Session) -> String {
-    session.query_table("SELECT @@SPID", 1).await.unwrap().rows[0][0].clone().unwrap()
+    session.query_table("SELECT @@SPID", 1).await.unwrap().rows[0][0]
+        .clone()
+        .unwrap()
 }
 
 #[tokio::test]
 #[ignore = "needs SQL Server: docker compose up -d --wait"]
 async fn transactions_are_reported_and_ended_while_statements_do_not_run() {
-    for setting in ["NOEXEC", "PARSEONLY", "FMTONLY", "SHOWPLAN_XML", "SHOWPLAN_ALL", "SHOWPLAN_TEXT"] {
+    for setting in [
+        "NOEXEC",
+        "PARSEONLY",
+        "FMTONLY",
+        "SHOWPLAN_XML",
+        "SHOWPLAN_ALL",
+        "SHOWPLAN_TEXT",
+    ] {
         for commit in [true, false] {
             let mut session = open().await;
             let id = spid(&mut session).await;
             run(&mut session, "BEGIN TRANSACTION;", 0).await;
             let (_, log) = run(&mut session, &format!("SET {setting} ON"), 0).await;
-            assert_eq!(log.last().unwrap(), "done Succeeded in master, tran 1", "{setting}");
-            assert_eq!(session.end_transactions(commit).await.unwrap(), 0, "{setting}");
-            assert_eq!(server_transactions(&id).await.as_deref(), Some("0"), "{setting}");
+            assert_eq!(
+                log.last().unwrap(),
+                "done Succeeded in master, tran 1",
+                "{setting}"
+            );
+            assert_eq!(
+                session.end_transactions(commit).await.unwrap(),
+                0,
+                "{setting}"
+            );
+            assert_eq!(
+                server_transactions(&id).await.as_deref(),
+                Some("0"),
+                "{setting}"
+            );
         }
     }
     // Without a transaction there is none to report, nor a setting to change.
@@ -467,5 +490,8 @@ async fn a_session_that_cannot_come_back_says_so_and_a_recoverable_one_goes_on()
     kill(&mut session).await;
     let (outcome, log) = run(&mut session, "SELECT 1;", 0).await;
     assert_eq!(outcome, Outcome::Succeeded, "{log:#?}");
-    assert!(!log.iter().any(|line| line.starts_with("disconnected")), "{log:#?}");
+    assert!(
+        !log.iter().any(|line| line.starts_with("disconnected")),
+        "{log:#?}"
+    );
 }

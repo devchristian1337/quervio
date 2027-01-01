@@ -14,19 +14,32 @@ use tokio::{
 /// A killed bridge cannot clean up: remove the `<path>.quervio-partial-*` files
 /// it writes before moving a finished file into place.
 fn remove_partial_files(arguments: &Value) {
-    let Some(path) = arguments.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+    let Some(path) = arguments
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+    else {
         return;
     };
     let path = std::path::Path::new(path);
-    let (Some(directory), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+    let (Some(directory), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
         return;
     };
     let prefix = format!("{name}.quervio-partial-");
-    let Ok(entries) = std::fs::read_dir(if directory.as_os_str().is_empty() { std::path::Path::new(".") } else { directory }) else {
+    let Ok(entries) = std::fs::read_dir(if directory.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        directory
+    }) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_str().is_some_and(|file| file.starts_with(&prefix)) {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|file| file.starts_with(&prefix))
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -47,7 +60,10 @@ pub fn is_write(action: &str) -> bool {
     )
 }
 
-pub async fn access_token(data_dir: &std::path::Path, resource_dir: &std::path::Path) -> CommandResult<(String, u64)> {
+pub async fn access_token(
+    data_dir: &std::path::Path,
+    resource_dir: &std::path::Path,
+) -> CommandResult<(String, u64)> {
     crate::terms::require(data_dir)?;
     let path = crate::management::find_bridge(data_dir, resource_dir)
         .ok_or("Microsoft Entra authentication requires the Microsoft bridge. Open Tools > Microsoft Components.")?;
@@ -136,7 +152,9 @@ pub async fn run(
     }
     let password = match connection.authentication {
         // Checked against the connection read above, should it change meanwhile.
-        quervio_core::connection::Authentication::Sql { .. } => explorer.credential(&connection, None).await?,
+        quervio_core::connection::Authentication::Sql { .. } => {
+            explorer.credential(&connection, None).await?
+        }
         _ => None,
     };
     let input = json!({"connection":connection,"password":password,"action":request.action,"arguments":request.arguments,"confirmed":request.confirmed});

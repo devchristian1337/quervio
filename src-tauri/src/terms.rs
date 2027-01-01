@@ -11,15 +11,28 @@ use tauri::State;
 
 /// How the page recognizes the refusal (src/lib/invoke.ts). What follows is for
 /// the places that only show it.
-pub const REQUIRED: &str = "MICROSOFT_TERMS_REQUIRED: The terms of the Microsoft components were not accepted.";
+pub const REQUIRED: &str =
+    "MICROSOFT_TERMS_REQUIRED: The terms of the Microsoft components were not accepted.";
 
 const TEXTS: &[(&str, &str)] = &[
-    ("Terms for the Microsoft components in Quervio", include_str!("../../licenses/microsoft/END_USER_TERMS.txt")),
-    ("SQL Server Data-Tier Application Framework (DacFx)", include_str!("../../licenses/microsoft/DacFx.txt")),
+    (
+        "Terms for the Microsoft components in Quervio",
+        include_str!("../../licenses/microsoft/END_USER_TERMS.txt"),
+    ),
+    (
+        "SQL Server Data-Tier Application Framework (DacFx)",
+        include_str!("../../licenses/microsoft/DacFx.txt"),
+    ),
     #[cfg(windows)]
-    ("Microsoft.Data.SqlClient.SNI library", include_str!("../../licenses/microsoft/SqlClient-SNI.txt")),
+    (
+        "Microsoft.Data.SqlClient.SNI library",
+        include_str!("../../licenses/microsoft/SqlClient-SNI.txt"),
+    ),
     #[cfg(windows)]
-    ("Microsoft .NET Library", include_str!("../../licenses/microsoft/dotnet-library.txt")),
+    (
+        "Microsoft .NET Library",
+        include_str!("../../licenses/microsoft/dotnet-library.txt"),
+    ),
 ];
 
 #[derive(Serialize)]
@@ -42,7 +55,9 @@ fn id() -> String {
         .iter()
         // A checkout with CRLF line ends holds the same terms.
         .flat_map(|(_, text)| text.bytes().filter(|byte| *byte != b'\r'))
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
     format!("{hash:016x}")
 }
 
@@ -59,7 +74,11 @@ fn accepted(data_dir: &Path) -> bool {
 
 /// Refuses to start the bridge before the terms are accepted.
 pub fn require(data_dir: &Path) -> CommandResult<()> {
-    if accepted(data_dir) { Ok(()) } else { Err(REQUIRED.into()) }
+    if accepted(data_dir) {
+        Ok(())
+    } else {
+        Err(REQUIRED.into())
+    }
 }
 
 fn accept(data_dir: &Path, shown: &str) -> CommandResult<()> {
@@ -77,7 +96,10 @@ pub fn microsoft_terms(explorer: State<'_, ExplorerState>) -> Terms {
     Terms {
         id: id(),
         accepted: accepted(explorer.data_dir()),
-        texts: TEXTS.iter().map(|&(title, text)| Text { title, text }).collect(),
+        texts: TEXTS
+            .iter()
+            .map(|&(title, text)| Text { title, text })
+            .collect(),
     }
 }
 

@@ -9,7 +9,10 @@ pub(super) fn number_scale(value: &str) -> Option<usize> {
         || (whole.len() > 1 && whole.starts_with('0'))
         || fraction.len() > 15
         || unsigned.ends_with('.')
-        || !whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
         || whole.trim_start_matches('0').len() + fraction.len() > 15
         || (value.starts_with('-') && whole == "0" && fraction.bytes().all(|b| b == b'0'))
     {

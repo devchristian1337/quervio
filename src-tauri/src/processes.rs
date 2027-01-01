@@ -52,24 +52,26 @@ impl Drop for Registration {
 pub async fn terminate_tree(pid: u32) {
     #[cfg(windows)]
     {
-    let path = std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| r"C:\Windows".into())
-        .join("System32/taskkill.exe");
-    let mut command = tokio::process::Command::new(path);
-    command
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    command.creation_flags(0x08000000);
-    let _ = command.status().await;
+        let path = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| r"C:\Windows".into())
+            .join("System32/taskkill.exe");
+        let mut command = tokio::process::Command::new(path);
+        command
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let _ = command.status().await;
     }
     #[cfg(unix)]
     if pid > 1 && pid <= i32::MAX as u32 && pid != std::process::id() {
         // SAFETY: a negative PID addresses the child's group established by
         // configure(), never Quervio's own process group.
-        unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
     }
 }
 pub async fn shutdown() {
@@ -95,7 +97,12 @@ mod tests {
         let sleeper = root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
         let mut command = tokio::process::Command::new(sleeper);
         command
-            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 30",
+            ])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -128,23 +135,41 @@ mod linux_tests {
     #[tokio::test]
     async fn cancellation_stops_the_child_and_its_descendants() {
         let mut command = crate::platform::local_shell("sleep 30 & echo $!; wait");
-        command.stdout(std::process::Stdio::piped()).kill_on_drop(true);
+        command
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true);
         let mut child = command.spawn().unwrap();
         let pid = child.id().unwrap();
         let registration = Registration::new(pid);
         let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).await.unwrap();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .await
+            .unwrap();
         let descendant: u32 = line.trim().parse().unwrap();
         assert!(child.try_wait().unwrap().is_none());
         terminate_tree(pid).await;
-        assert!(!tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await.unwrap().unwrap().success());
+        assert!(
+            !tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
         // A killed orphan can remain as a zombie until the system reaps it;
         // it must no longer be executing or holding an output pipe open.
         for _ in 0..50 {
-            let alive = std::fs::read_to_string(format!("/proc/{descendant}/stat")).ok()
-                .and_then(|stat| stat.rsplit_once(')').map(|(_, tail)| !tail.trim_start().starts_with('Z')))
+            let alive = std::fs::read_to_string(format!("/proc/{descendant}/stat"))
+                .ok()
+                .and_then(|stat| {
+                    stat.rsplit_once(')')
+                        .map(|(_, tail)| !tail.trim_start().starts_with('Z'))
+                })
                 .unwrap_or(false);
-            if !alive { drop(registration); return; }
+            if !alive {
+                drop(registration);
+                return;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("The shell's descendant survived cancellation");

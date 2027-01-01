@@ -884,7 +884,9 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            kinds("UPDATE dbo.Orders SET s = CASE WHEN x = 1 THEN 2 ELSE 3 END\nSELECT * FROM t WHERE 1 = 1"),
+            kinds(
+                "UPDATE dbo.Orders SET s = CASE WHEN x = 1 THEN 2 ELSE 3 END\nSELECT * FROM t WHERE 1 = 1"
+            ),
             [(UpdateWithoutWhere, "dbo.Orders".into(), 1)]
         );
     }
@@ -905,11 +907,15 @@ mod tests {
     #[test]
     fn detects_merge_destructive_actions_with_target() {
         assert_eq!(
-            kinds("MERGE dbo.Orders AS t USING dbo.Empty AS s ON t.Id = s.Id WHEN NOT MATCHED BY SOURCE THEN DELETE;"),
+            kinds(
+                "MERGE dbo.Orders AS t USING dbo.Empty AS s ON t.Id = s.Id WHEN NOT MATCHED BY SOURCE THEN DELETE;"
+            ),
             [(DeleteWithoutWhere, "dbo.Orders".into(), 1)]
         );
         assert_eq!(
-            kinds("MERGE INTO dbo.Orders AS t USING dbo.Src AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Status = 'X';"),
+            kinds(
+                "MERGE INTO dbo.Orders AS t USING dbo.Src AS s ON t.Id = s.Id WHEN MATCHED THEN UPDATE SET t.Status = 'X';"
+            ),
             [(UpdateWithoutWhere, "dbo.Orders".into(), 1)]
         );
         assert!(
@@ -942,11 +948,15 @@ mod tests {
     #[test]
     fn receive_where_does_not_mask_unfiltered_writes() {
         assert_eq!(
-            kinds("DELETE FROM dbo.Orders\nRECEIVE TOP(1) * FROM dbo.MyQueue WHERE conversation_handle = @h"),
+            kinds(
+                "DELETE FROM dbo.Orders\nRECEIVE TOP(1) * FROM dbo.MyQueue WHERE conversation_handle = @h"
+            ),
             [(DeleteWithoutWhere, "dbo.Orders".into(), 1)]
         );
         assert_eq!(
-            kinds("UPDATE dbo.Orders SET Total = 0\nRECEIVE TOP(1) * FROM dbo.MyQueue WHERE conversation_handle = @h"),
+            kinds(
+                "UPDATE dbo.Orders SET Total = 0\nRECEIVE TOP(1) * FROM dbo.MyQueue WHERE conversation_handle = @h"
+            ),
             [(UpdateWithoutWhere, "dbo.Orders".into(), 1)]
         );
     }
@@ -954,7 +964,9 @@ mod tests {
     #[test]
     fn permanent_tables_with_hash_or_at_and_hash_aliases_are_caught() {
         assert_eq!(
-            kinds("DELETE FROM dbo.[#Orders]; DROP TABLE dbo.[@Config]; TRUNCATE TABLE dbo.[#Orders];"),
+            kinds(
+                "DELETE FROM dbo.[#Orders]; DROP TABLE dbo.[@Config]; TRUNCATE TABLE dbo.[#Orders];"
+            ),
             [
                 (DeleteWithoutWhere, "dbo.[#Orders]".into(), 1),
                 (Drop, "dbo.[@Config]".into(), 1),
@@ -962,7 +974,9 @@ mod tests {
             ]
         );
         assert_eq!(
-            kinds("UPDATE #a SET Total = 0 FROM dbo.Orders AS #a;\nDELETE #b FROM dbo.Customers AS #b;"),
+            kinds(
+                "UPDATE #a SET Total = 0 FROM dbo.Orders AS #a;\nDELETE #b FROM dbo.Customers AS #b;"
+            ),
             [
                 (UpdateWithoutWhere, "dbo.Orders".into(), 1),
                 (DeleteWithoutWhere, "dbo.Customers".into(), 2),
@@ -979,7 +993,9 @@ mod tests {
     fn permissions_and_cursor_clauses_are_not_dml_and_db_dot_dot_keeps_empty_schema() {
         assert!(kinds("GRANT DELETE ON dbo.Orders TO app_user;").is_empty());
         assert!(kinds("GRANT UPDATE, DELETE ON dbo.Orders TO app_user;").is_empty());
-        assert!(kinds("DECLARE c CURSOR FOR SELECT * FROM dbo.Orders FOR UPDATE OF Total").is_empty());
+        assert!(
+            kinds("DECLARE c CURSOR FOR SELECT * FROM dbo.Orders FOR UPDATE OF Total").is_empty()
+        );
         assert_eq!(
             kinds("DROP TABLE ProdDB..Orders"),
             [(Drop, "ProdDB..Orders".into(), 1)]

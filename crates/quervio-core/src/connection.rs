@@ -95,12 +95,21 @@ impl ConnectionStore {
         let data = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice(&bytes)? {
                 ConnectionFile::Catalog(data) => data,
-                ConnectionFile::Legacy(connections) => StoredConnections { connections, groups: Vec::new() },
+                ConnectionFile::Legacy(connections) => StoredConnections {
+                    connections,
+                    groups: Vec::new(),
+                },
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => StoredConnections::default(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                StoredConnections::default()
+            }
             Err(error) => return Err(error.into()),
         };
-        let mut store = Self { path, connections: data.connections, groups: data.groups };
+        let mut store = Self {
+            path,
+            connections: data.connections,
+            groups: data.groups,
+        };
         store.groups = store.list_groups();
         Ok(store)
     }
@@ -161,7 +170,11 @@ impl ConnectionStore {
     }
 
     /// Moves connections into a group, or out of any with None, in one write.
-    pub fn set_group(&mut self, ids: &[String], group: Option<&str>) -> Result<Vec<SavedConnection>> {
+    pub fn set_group(
+        &mut self,
+        ids: &[String],
+        group: Option<&str>,
+    ) -> Result<Vec<SavedConnection>> {
         let group = group
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -310,9 +323,17 @@ mod tests {
         assert!(reopened.list().is_empty());
         assert_eq!(reopened.list_groups(), ["Rossi"]);
         reopened.update_group("Rossi", Some("Renamed")).unwrap();
-        assert_eq!(ConnectionStore::open(&path).unwrap().list_groups(), ["Renamed"]);
+        assert_eq!(
+            ConnectionStore::open(&path).unwrap().list_groups(),
+            ["Renamed"]
+        );
         reopened.update_group("Renamed", None).unwrap();
-        assert!(ConnectionStore::open(&path).unwrap().list_groups().is_empty());
+        assert!(
+            ConnectionStore::open(&path)
+                .unwrap()
+                .list_groups()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -326,7 +347,10 @@ mod tests {
         store.save(second).unwrap();
         store.update_group("Rossi", Some("Other")).unwrap();
         assert_eq!(store.list_groups(), ["Other"]);
-        assert_eq!(store.get(&first.id).unwrap().group.as_deref(), Some("Other"));
+        assert_eq!(
+            store.get(&first.id).unwrap().group.as_deref(),
+            Some("Other")
+        );
         store.update_group("Other", None).unwrap();
         let reopened = ConnectionStore::open(&path).unwrap();
         assert_eq!(reopened.list().len(), 2);
@@ -345,8 +369,18 @@ mod tests {
 
         let moved = store.set_group(&["a".into()], Some(" Aurelia ")).unwrap();
         assert_eq!(moved.len(), 1);
-        assert_eq!(ConnectionStore::open(&path).unwrap().get("a").unwrap().group.as_deref(), Some("Aurelia"));
-        store.set_group(&["a".into(), other.id.clone()], Some("")).unwrap();
+        assert_eq!(
+            ConnectionStore::open(&path)
+                .unwrap()
+                .get("a")
+                .unwrap()
+                .group
+                .as_deref(),
+            Some("Aurelia")
+        );
+        store
+            .set_group(&["a".into(), other.id.clone()], Some(""))
+            .unwrap();
         assert!(store.list().iter().all(|c| c.group.is_none()));
     }
 

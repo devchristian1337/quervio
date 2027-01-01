@@ -28,7 +28,9 @@ impl SettingsState {
         let mut unreadable = self.unreadable.lock().map_err(message)?;
         let loaded = match std::fs::read_to_string(&self.path) {
             // Tolerate a BOM, e.g. if the file was edited with Notepad.
-            Ok(text) => validate(text.trim_start_matches('\u{feff}')).map(|text| Some(text.to_string())),
+            Ok(text) => {
+                validate(text.trim_start_matches('\u{feff}')).map(|text| Some(text.to_string()))
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(message(error)),
         };
@@ -52,7 +54,8 @@ impl SettingsState {
             drop(file);
             if *unreadable && self.path.exists() {
                 // If it cannot be set aside, it is not overwritten either.
-                std::fs::rename(&self.path, self.path.with_file_name("settings.json.bak")).map_err(message)?;
+                std::fs::rename(&self.path, self.path.with_file_name("settings.json.bak"))
+                    .map_err(message)?;
             }
             std::fs::rename(&temporary, &self.path).map_err(message)
         })();
@@ -105,7 +108,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("quervio-settings-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let (path, backup) = (dir.join("settings.json"), dir.join("settings.json.bak"));
-        for broken in [&b"{\"theme\": \"dark\", // mine"[..], b"[]", &[0xff, 0xfe, 0x7b]] {
+        for broken in [
+            &b"{\"theme\": \"dark\", // mine"[..],
+            b"[]",
+            &[0xff, 0xfe, 0x7b],
+        ] {
             std::fs::write(&path, broken).unwrap();
             let state = SettingsState::new(&dir);
             assert!(state.load().is_err());
@@ -114,7 +121,10 @@ mod tests {
             // Only that once: from here on the file is the app's own.
             state.save("{\"theme\":\"system\"}").unwrap();
             assert_eq!(std::fs::read(&backup).unwrap(), broken);
-            assert_eq!(state.load().unwrap().as_deref(), Some("{\"theme\":\"system\"}"));
+            assert_eq!(
+                state.load().unwrap().as_deref(),
+                Some("{\"theme\":\"system\"}")
+            );
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -128,7 +138,10 @@ mod tests {
         for bad in ["", "{corrupt", "[]", "null", "123"] {
             assert!(state.save(bad).is_err(), "expected rejection for {bad:?}");
         }
-        assert_eq!(state.load().unwrap().as_deref(), Some("{\"theme\":\"dark\"}"));
+        assert_eq!(
+            state.load().unwrap().as_deref(),
+            Some("{\"theme\":\"dark\"}")
+        );
 
         let mut handles = Vec::new();
         for t in 0..8 {
@@ -144,14 +157,21 @@ mod tests {
             handle.join().unwrap();
         }
         let final_text = state.load().unwrap().unwrap();
-        assert!(serde_json::from_str::<serde_json::Value>(&final_text).unwrap().is_object());
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&final_text)
+                .unwrap()
+                .is_object()
+        );
         // No leftover temp files.
         let leftover: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
             .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
             .collect();
-        assert!(leftover.is_empty(), "unexpected leftover temp files: {leftover:?}");
+        assert!(
+            leftover.is_empty(),
+            "unexpected leftover temp files: {leftover:?}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

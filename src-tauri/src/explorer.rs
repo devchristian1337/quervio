@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use quervio_core::catalog::{self, CatalogItem, ObjectFolder, TableFolder};
 use quervio_core::connection::{Authentication, ConnectionStore, Environment, SavedConnection};
-use quervio_core::secrets::{platform_store, SecretStore};
+use quervio_core::secrets::{SecretStore, platform_store};
 use quervio_core::session::{ServerInfo, Session};
 use quervio_core::ssms::{self, SsmsConnection};
 use serde::Deserialize;
@@ -109,7 +109,13 @@ impl ExplorerState {
                 return Ok(None);
             }
             let _paired = self.credentials.lock().unwrap_or_else(|e| e.into_inner());
-            let saved = self.connections.lock().unwrap().get(&connection.id).ok().cloned();
+            let saved = self
+                .connections
+                .lock()
+                .unwrap()
+                .get(&connection.id)
+                .ok()
+                .cloned();
             let Some(saved) = saved else {
                 return Ok(None);
             };
@@ -128,7 +134,8 @@ impl ExplorerState {
                 return Ok(Some(token.clone()));
             }
         }
-        let (token, expires) = crate::microsoft::access_token(&self.data_dir, &self.resource_dir).await?;
+        let (token, expires) =
+            crate::microsoft::access_token(&self.data_dir, &self.resource_dir).await?;
         *cached = Some((token.clone(), expires));
         Ok(Some(token))
     }
@@ -146,7 +153,13 @@ impl ExplorerState {
         let typed = typed.filter(|password| {
             !password.is_empty() && matches!(connection.authentication, Authentication::Sql { .. })
         });
-        let previous = self.connections.lock().unwrap().get(&connection.id).ok().cloned();
+        let previous = self
+            .connections
+            .lock()
+            .unwrap()
+            .get(&connection.id)
+            .ok()
+            .cloned();
         // Only a SQL login has a password: other connections never need the
         // operating system's store, which on Linux may be missing or locked.
         let retargeted = previous.as_ref().filter(|previous| {
@@ -159,7 +172,9 @@ impl ExplorerState {
         if let Some(previous) = retargeted {
             old_password = self.secrets.get(&previous.id).map_err(message)?;
             if old_password.is_some() {
-                if typed.is_none() && matches!(connection.authentication, Authentication::Sql { .. }) {
+                if typed.is_none()
+                    && matches!(connection.authentication, Authentication::Sql { .. })
+                {
                     return Err(REENTER_PASSWORD.into());
                 }
                 self.secrets.delete(&previous.id).map_err(message)?;
@@ -195,7 +210,9 @@ impl ExplorerState {
                     restore_password(&saved.id);
                     message(error)
                 }
-                Err(undo) => format!("{error} The connection was saved without its password: {undo}"),
+                Err(undo) => {
+                    format!("{error} The connection was saved without its password: {undo}")
+                }
             });
         }
         Ok(saved)
@@ -213,12 +230,18 @@ impl ExplorerState {
                 .is_ok_and(|c| matches!(c.authentication, Authentication::Sql { .. }));
             store.remove(id).map_err(message)?;
             drop(store);
-            if had_password { self.secrets.delete(id) } else { Ok(()) }
+            if had_password {
+                self.secrets.delete(id)
+            } else {
+                Ok(())
+            }
         };
         // After the removal, so a connect in progress cannot read the profile
         // again and keep an orphaned Session.
         self.disconnect(id).await;
-        forgotten.map_err(|error| format!("The connection was deleted, but not its saved password. {error}"))
+        forgotten.map_err(|error| {
+            format!("The connection was deleted, but not its saved password. {error}")
+        })
     }
 
     async fn session(&self, id: &str) -> CommandResult<SharedSession> {
@@ -257,7 +280,12 @@ impl ExplorerState {
 
     async fn disconnect(&self, id: &str) {
         let mut sessions = self.sessions.lock().await;
-        *self.revisions.lock().unwrap().entry(id.to_string()).or_default() += 1;
+        *self
+            .revisions
+            .lock()
+            .unwrap()
+            .entry(id.to_string())
+            .or_default() += 1;
         let session = sessions.remove(id);
         drop(sessions);
         close(session).await;
@@ -278,7 +306,10 @@ fn encrypt_rank(encrypt: quervio_core::connection::Encrypt) -> u8 {
 /// True when `candidate` still targets the same server, SQL login and at least
 /// the same TLS protection as `saved`, so reusing the stored password is safe.
 fn can_reuse_saved_password(saved: &SavedConnection, candidate: &SavedConnection) -> bool {
-    saved.server.trim().eq_ignore_ascii_case(candidate.server.trim())
+    saved
+        .server
+        .trim()
+        .eq_ignore_ascii_case(candidate.server.trim())
         && saved.authentication == candidate.authentication
         && encrypt_rank(candidate.encrypt) >= encrypt_rank(saved.encrypt)
         && (!candidate.trust_server_certificate || saved.trust_server_certificate)
@@ -303,7 +334,9 @@ pub(crate) fn message(error: impl std::fmt::Display) -> String {
 pub fn ssms_connections(file: Option<String>) -> CommandResult<Vec<SsmsConnection>> {
     match file {
         Some(path) => ssms::read_file(Path::new(&path)).map_err(message),
-        None => Ok(ssms::app_data().map(|dir| ssms::discover(&dir)).unwrap_or_default()),
+        None => Ok(ssms::app_data()
+            .map(|dir| ssms::discover(&dir))
+            .unwrap_or_default()),
     }
 }
 
@@ -359,7 +392,12 @@ pub fn group_connections(
     ids: Vec<String>,
     group: Option<String>,
 ) -> CommandResult<Vec<SavedConnection>> {
-    state.connections.lock().unwrap().set_group(&ids, group.as_deref()).map_err(message)
+    state
+        .connections
+        .lock()
+        .unwrap()
+        .set_group(&ids, group.as_deref())
+        .map_err(message)
 }
 
 #[tauri::command]
@@ -379,7 +417,12 @@ pub fn update_connection_group(
     name: String,
     new_name: Option<String>,
 ) -> CommandResult<()> {
-    state.connections.lock().unwrap().update_group(&name, new_name.as_deref()).map_err(message)
+    state
+        .connections
+        .lock()
+        .unwrap()
+        .update_group(&name, new_name.as_deref())
+        .map_err(message)
 }
 
 /// Saves the connection and, for SQL logins, the password when one was typed.
@@ -615,7 +658,10 @@ mod tests {
         assert!(other.name.is_empty());
         assert_eq!(other.encrypt, Encrypt::Mandatory);
         assert!(!other.trust_server_certificate);
-        assert_eq!(tauri::async_runtime::block_on(state.credential(&other, None)).unwrap(), None);
+        assert_eq!(
+            tauri::async_runtime::block_on(state.credential(&other, None)).unwrap(),
+            None
+        );
 
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -701,7 +747,10 @@ mod tests {
         let mut benign = saved.clone();
         benign.name = "Prod Renamed".into();
         benign.default_database = Some("Sales".into());
-        assert_eq!(state.credential(&benign, None).await.unwrap().as_deref(), Some("TopSecret!123"));
+        assert_eq!(
+            state.credential(&benign, None).await.unwrap().as_deref(),
+            Some("TopSecret!123")
+        );
 
         // Changing server, login, or relaxing TLS without typing a password is rejected.
         let mut diff_server = saved.clone();
@@ -709,7 +758,9 @@ mod tests {
         assert!(state.credential(&diff_server, None).await.is_err());
 
         let mut diff_user = saved.clone();
-        diff_user.authentication = Authentication::Sql { user_name: "other".into() };
+        diff_user.authentication = Authentication::Sql {
+            user_name: "other".into(),
+        };
         assert!(state.credential(&diff_user, None).await.is_err());
 
         let mut weak_encrypt = saved.clone();
@@ -722,7 +773,11 @@ mod tests {
 
         // Typing a password explicitly still works with the new server.
         assert_eq!(
-            state.credential(&diff_server, Some("NewPass!".into())).await.unwrap().as_deref(),
+            state
+                .credential(&diff_server, Some("NewPass!".into()))
+                .await
+                .unwrap()
+                .as_deref(),
             Some("NewPass!")
         );
 
@@ -735,7 +790,9 @@ mod tests {
             name: String::new(),
             group: None,
             server: server.into(),
-            authentication: Authentication::Sql { user_name: "sa".into() },
+            authentication: Authentication::Sql {
+                user_name: "sa".into(),
+            },
             default_database: None,
             environment: Environment::Production,
             encrypt: Encrypt::Mandatory,
@@ -757,11 +814,17 @@ mod tests {
         let (dir, state, secrets) = state_with_secrets();
         secrets.locked.store(true, SeqCst);
         for _ in 0..3 {
-            assert!(state.store_connection(draft("srv01"), Some("one".into())).is_err());
+            assert!(
+                state
+                    .store_connection(draft("srv01"), Some("one".into()))
+                    .is_err()
+            );
             assert!(state.connections.lock().unwrap().list().is_empty());
         }
         secrets.locked.store(false, SeqCst);
-        let saved = state.store_connection(draft("srv01"), Some("one".into())).unwrap();
+        let saved = state
+            .store_connection(draft("srv01"), Some("one".into()))
+            .unwrap();
         assert_eq!(state.connections.lock().unwrap().list().len(), 1);
 
         // Moving it to another server fails the same way: the old server keeps
@@ -769,13 +832,22 @@ mod tests {
         let mut moved = saved.clone();
         moved.server = "srv02".into();
         secrets.locked.store(true, SeqCst);
-        assert!(state.store_connection(moved.clone(), Some("two".into())).is_err());
+        assert!(
+            state
+                .store_connection(moved.clone(), Some("two".into()))
+                .is_err()
+        );
         secrets.locked.store(false, SeqCst);
         assert_eq!(state.connection(&saved.id).unwrap(), saved);
         assert_eq!(secrets.get(&saved.id).unwrap().as_deref(), Some("one"));
-        assert_eq!(state.store_connection(moved.clone(), None).unwrap_err(), REENTER_PASSWORD);
+        assert_eq!(
+            state.store_connection(moved.clone(), None).unwrap_err(),
+            REENTER_PASSWORD
+        );
 
-        state.store_connection(moved.clone(), Some("two".into())).unwrap();
+        state
+            .store_connection(moved.clone(), Some("two".into()))
+            .unwrap();
         assert_eq!(state.connection(&saved.id).unwrap(), moved);
         assert_eq!(secrets.get(&saved.id).unwrap().as_deref(), Some("two"));
 
@@ -792,7 +864,9 @@ mod tests {
     #[test]
     fn a_failed_write_of_the_connections_keeps_the_old_password() {
         let (dir, state, secrets) = state_with_secrets();
-        let saved = state.store_connection(draft("srv01"), Some("one".into())).unwrap();
+        let saved = state
+            .store_connection(draft("srv01"), Some("one".into()))
+            .unwrap();
         // A directory in the file's place: every write fails.
         std::fs::remove_file(dir.join("connections.json")).unwrap();
         std::fs::create_dir(dir.join("connections.json")).unwrap();
@@ -808,10 +882,18 @@ mod tests {
     async fn deleting_always_disconnects_and_removes_even_when_the_keyring_is_locked() {
         use std::sync::atomic::Ordering::SeqCst;
         let (dir, state, secrets) = state_with_secrets();
-        let saved = state.store_connection(draft("srv01"), Some("one".into())).unwrap();
+        let saved = state
+            .store_connection(draft("srv01"), Some("one".into()))
+            .unwrap();
         let revision = state.revision(&saved.id);
         secrets.locked.store(true, SeqCst);
-        assert!(state.remove_connection(&saved.id).await.unwrap_err().contains("was deleted"));
+        assert!(
+            state
+                .remove_connection(&saved.id)
+                .await
+                .unwrap_err()
+                .contains("was deleted")
+        );
         assert!(state.connections.lock().unwrap().list().is_empty());
         // A connect that was logging in is not kept.
         assert!(state.revision(&saved.id) > revision);
@@ -822,7 +904,9 @@ mod tests {
     fn a_reader_never_pairs_a_password_with_another_server() {
         let (dir, state, _) = state_with_secrets();
         let state = Arc::new(state);
-        let saved = state.store_connection(draft("srv-a"), Some("password of srv-a".into())).unwrap();
+        let saved = state
+            .store_connection(draft("srv-a"), Some("password of srv-a".into()))
+            .unwrap();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let reader = {
             let (state, done, id) = (state.clone(), done.clone(), saved.id.clone());
@@ -830,7 +914,9 @@ mod tests {
                 while !done.load(std::sync::atomic::Ordering::SeqCst) {
                     let connection = state.connection(&id).unwrap();
                     // An error is fine: the connection changed since it was read.
-                    if let Ok(password) = tauri::async_runtime::block_on(state.credential(&connection, None)) {
+                    if let Ok(password) =
+                        tauri::async_runtime::block_on(state.credential(&connection, None))
+                    {
                         assert_eq!(password, Some(format!("password of {}", connection.server)));
                     }
                 }

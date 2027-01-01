@@ -41,7 +41,10 @@ pub struct Formatted {
 
 /// Lays out each Batch, in order, on every core.
 pub fn format_batches(batches: &[String], style: Style) -> Result<Vec<Formatted>, String> {
-    batches.par_iter().map(|batch| format_batch(batch, style)).collect()
+    batches
+        .par_iter()
+        .map(|batch| format_batch(batch, style))
+        .collect()
 }
 
 /// Lays out one Batch: the statements in it, without GO lines.
@@ -60,7 +63,10 @@ pub fn format_batch(sql: &str, style: Style) -> Result<Formatted, String> {
         .collect::<Result<_, _>>()?;
     // sqruff changes less around a statement it cannot parse, also in the
     // statements next to it: only the whole Batch shows how much.
-    if formatted.iter().any(|formatted| formatted.unparsed_line.is_some()) {
+    if formatted
+        .iter()
+        .any(|formatted| formatted.unparsed_line.is_some())
+    {
         return format_whole(sql, style);
     }
     let mut text = String::with_capacity(sql.len() * 2);
@@ -71,7 +77,10 @@ pub fn format_batch(sql: &str, style: Style) -> Result<Formatted, String> {
         }
         text.push_str(&formatted.text);
     }
-    Ok(Formatted { text, unparsed_line: None })
+    Ok(Formatted {
+        text,
+        unparsed_line: None,
+    })
 }
 
 struct Statement<'a> {
@@ -86,12 +95,26 @@ struct Statement<'a> {
 /// left whole, and so is one whose quotes or parentheses do not close.
 fn independent_statements(sql: &str) -> Vec<Statement<'_>> {
     const NESTING: [&str; 14] = [
-        "BEGIN", "END", "IF", "ELSE", "WHILE", "CREATE", "ALTER", "PROC", "PROCEDURE", "FUNCTION", "TRIGGER",
-        "NOQA", "SQLFLUFF", "SQRUFF",
+        "BEGIN",
+        "END",
+        "IF",
+        "ELSE",
+        "WHILE",
+        "CREATE",
+        "ALTER",
+        "PROC",
+        "PROCEDURE",
+        "FUNCTION",
+        "TRIGGER",
+        "NOQA",
+        "SQLFLUFF",
+        "SQRUFF",
     ];
-    let nests = sql
-        .split(|c: char| !is_name_char(c))
-        .any(|word| NESTING.iter().any(|nesting| word.eq_ignore_ascii_case(nesting)));
+    let nests = sql.split(|c: char| !is_name_char(c)).any(|word| {
+        NESTING
+            .iter()
+            .any(|nesting| word.eq_ignore_ascii_case(nesting))
+    });
     if nests {
         return Vec::new();
     }
@@ -131,7 +154,11 @@ fn independent_statements(sql: &str) -> Vec<Statement<'_>> {
         let text = sql[start..end].trim_ascii_start();
         if !text.is_empty() {
             let gap = &sql[start..end - text.len()];
-            let blank_lines = if statements.is_empty() { 0 } else { gap.matches('\n').count() };
+            let blank_lines = if statements.is_empty() {
+                0
+            } else {
+                gap.matches('\n').count()
+            };
             statements.push(Statement { text, blank_lines });
         }
         start = end;
@@ -169,7 +196,11 @@ fn without_unicode_prefixes(sql: &str) -> (String, Vec<(usize, char)>) {
     let mut copied = 0;
     for (index, start) in string_starts(sql).into_iter().enumerate() {
         let before = &sql[..start];
-        let Some(letter) = before.chars().next_back().filter(|c| matches!(c, 'N' | 'n')) else {
+        let Some(letter) = before
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, 'N' | 'n'))
+        else {
             continue;
         };
         let prefix = start - 1;
@@ -289,7 +320,11 @@ fn config(style: Style) -> String {
         Indent::Four => ("space", 4),
         Indent::Tab => ("tab", 4),
     };
-    let case = if style.uppercase_keywords { "upper" } else { "lower" };
+    let case = if style.uppercase_keywords {
+        "upper"
+    } else {
+        "lower"
+    };
     format!(
         "[sqruff]
 dialect = tsql
@@ -394,14 +429,18 @@ mod tests {
         let sql = "a /* x /* 'no' */ 'no' */ 'yes' -- 'no'\n\"'no'\" [']]'] 'it''s'";
         let starts = string_starts(sql);
         assert_eq!(
-            starts.iter().map(|&start| &sql[start..start + 4]).collect::<Vec<_>>(),
+            starts
+                .iter()
+                .map(|&start| &sql[start..start + 4])
+                .collect::<Vec<_>>(),
             ["'yes", "'it'"]
         );
     }
 
     #[test]
     fn speaks_the_editor_s_json() {
-        let style: Style = serde_json::from_str(r#"{"uppercaseKeywords":false,"indent":"tab"}"#).unwrap();
+        let style: Style =
+            serde_json::from_str(r#"{"uppercaseKeywords":false,"indent":"tab"}"#).unwrap();
         assert_eq!(
             style,
             Style {
@@ -437,7 +476,12 @@ mod tests {
             "select top (10) * into #x from t cross apply f(t.id) option (recompile);",
         ];
         let mut scripts = Vec::new();
-        for (before, gap) in [("", "\n"), ("\n\n", "\n\n"), ("  ", "\r\n\r\n"), ("\n", "\n \n\n\n\n")] {
+        for (before, gap) in [
+            ("", "\n"),
+            ("\n\n", "\n\n"),
+            ("  ", "\r\n\r\n"),
+            ("\n", "\n \n\n\n\n"),
+        ] {
             for (i, first) in statements.iter().enumerate() {
                 for step in [1, 4, 7] {
                     let second = statements[(i + step) % statements.len()];
@@ -446,7 +490,10 @@ mod tests {
                 }
             }
         }
-        let split = scripts.iter().filter(|sql| independent_statements(sql).len() > 1).count();
+        let split = scripts
+            .iter()
+            .filter(|sql| independent_statements(sql).len() > 1)
+            .count();
         assert!(split > 100, "only {split} are laid out apart");
         scripts.par_iter().for_each(|sql| {
             assert_eq!(format_batch(sql, STYLE), format_whole(sql, STYLE), "{sql}");
