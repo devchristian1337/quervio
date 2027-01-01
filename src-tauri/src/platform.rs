@@ -35,12 +35,45 @@ pub fn local_shell(text: &str) -> tokio::process::Command {
     };
     #[cfg(not(windows))]
     let mut command = {
-        let mut command = tokio::process::Command::new("/bin/sh");
+        let mut command = system_command("/bin/sh");
         command.args(["-c", text]);
         command
     };
     crate::processes::configure(&mut command);
     command
+}
+
+/// A program of the system, not one of the package.
+///
+/// The AppImage launcher points variables such as `LD_LIBRARY_PATH` and `PATH`
+/// at the package, and child processes inherit them. The system's `curl` then
+/// loads the package's older `libcurl` and stops: leave those folders out.
+#[cfg(not(windows))]
+pub fn system_command(program: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    let Some(package) = std::env::var_os("APPDIR").filter(|package| !package.is_empty()) else {
+        return command;
+    };
+    for (name, value) in std::env::vars_os() {
+        match without_package(&value, package.as_ref()) {
+            Some(rest) if rest.is_empty() => command.env_remove(name),
+            Some(rest) => command.env(name, rest),
+            None => continue,
+        };
+    }
+    command
+}
+
+/// The folders of a list outside the package; None when all of them are.
+#[cfg(not(windows))]
+fn without_package(value: &std::ffi::OsStr, package: &std::path::Path) -> Option<std::ffi::OsString> {
+    let folders: Vec<_> = std::env::split_paths(value).collect();
+    if !folders.iter().any(|folder| folder.starts_with(package)) {
+        return None;
+    }
+    // An empty entry would mean the current folder, which is in the package.
+    let outside = folders.iter().filter(|folder| !folder.as_os_str().is_empty() && !folder.starts_with(package));
+    std::env::join_paths(outside).ok()
 }
 
 pub fn component_name(kind: &str, path: &std::path::Path) -> bool {
@@ -77,6 +110,19 @@ fn inside(folder: &std::path::Path, package: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
+    #[test]
+    fn system_programs_do_not_get_the_folders_of_the_package() {
+        let rest = |value: &str| super::without_package(value.as_ref(), "/tmp/.mount_Q".as_ref());
+        assert_eq!(rest("/tmp/.mount_Q/usr/lib/:/tmp/.mount_Q//lib64:"), Some("".into()));
+        assert_eq!(rest("/tmp/.mount_Q/usr/lib:/opt/oracle/lib:"), Some("/opt/oracle/lib".into()));
+        assert_eq!(rest("/tmp/.mount_Q"), Some("".into()));
+        // Whatever does not name the package stays as it is.
+        for value in ["/usr/bin:/bin", "/tmp/.mount_Quervio/usr/lib", "Adwaita:dark", "https://proxy:8080", ""] {
+            assert_eq!(rest(value), None, "{value}");
+        }
+    }
+
     #[test]
     fn save_dialogs_leave_only_the_package_folder() {
         let package = std::env::temp_dir().join(format!("quervio-appdir-{}", uuid::Uuid::new_v4()));

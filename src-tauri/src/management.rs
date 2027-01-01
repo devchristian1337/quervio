@@ -476,7 +476,7 @@ pub async fn management_install_language(
     };
     #[cfg(not(windows))]
     let mut command = {
-        let mut command = tokio::process::Command::new("/bin/bash");
+        let mut command = crate::platform::system_command("/bin/bash");
         command.arg(script).arg(&root);
         command
     };

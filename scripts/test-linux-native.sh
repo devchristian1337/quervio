@@ -99,6 +99,19 @@ else
     exit 1
   fi
   application="${1:-${images[0]}}"
+  # The package's libraries break the system's programs only where these are
+  # newer than the build machine's: a curl that refuses them shows it anywhere.
+  mkdir "$QUERVIO_NATIVE_PROFILE/bin"
+  cat > "$QUERVIO_NATIVE_PROFILE/bin/curl" <<'CURL'
+#!/bin/sh
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  echo "curl got the libraries of the package: $LD_LIBRARY_PATH" >&2
+  exit 1
+fi
+exec /usr/bin/curl "$@"
+CURL
+  chmod 700 "$QUERVIO_NATIVE_PROFILE/bin/curl"
+  export PATH="$QUERVIO_NATIVE_PROFILE/bin:$PATH"
 fi
 test -x "$application"
 node tests/native/linux-smoke.mjs "$application" "$target/linux-smoke/${QUERVIO_NATIVE_FORMAT:-appimage}${QUERVIO_NATIVE_DISPLAY:+-$QUERVIO_NATIVE_DISPLAY}"
