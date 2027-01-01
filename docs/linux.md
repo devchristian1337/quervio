@@ -226,16 +226,16 @@ permissions of the distributed package are not changed.
 The Flatpak report is in `target/linux-smoke/flatpak`.
 
 Both formats also run on Wayland, in a headless GNOME compositor without
-XWayland (Ubuntu package `mutter`):
+XWayland (Ubuntu packages `mutter` and `python3-gi`):
 
 ```bash
 QUERVIO_NATIVE_DISPLAY=wayland bash scripts/test-linux-native.sh
 ```
 
 The report goes to `target/linux-smoke/appimage-wayland` or `flatpak-wayland`. The
-release workflow does not run this mode yet. It covers the clipboard, not the
-mouse: file dialogs, drag and drop and scaling were checked by hand, as recorded in
-[compatibility](compatibility.md#linux-packages-on-wayland).
+release workflow runs both formats on X11 and on Wayland. This mode covers the
+clipboard, not the mouse: file dialogs, drag and drop and scaling were checked by
+hand, as recorded in [compatibility](compatibility.md#linux-packages-on-wayland).
 
 ## Verification performed — 4 November 2026
 

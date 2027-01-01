@@ -46,6 +46,19 @@ async function invoke(command, args = {}) {
   return result.value;
 }
 
+/** Focuses the window as a user would. Ends when its standard input does. */
+async function waylandInput() {
+  const input = spawn("/usr/bin/python3", [new URL("wayland-input.py", import.meta.url).pathname], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  await new Promise((resolve, reject) => {
+    input.stdout.once("data", resolve);
+    input.once("error", reject);
+    input.once("exit", code => reject(new Error(`wayland-input.py ended with ${code}`)));
+  });
+  return input;
+}
+
 function publicPayload() {
   // Extract-and-run intentionally makes extracted directories private.
   // Inspect the SquashFS metadata to check the root-owned mounted package.
@@ -172,8 +185,10 @@ try {
   // The clipboard plugin fails here on Wayland without XWayland, as in the Flatpak.
   // GTK reads line ends back as LF.
   const copied = "SELECT N'città 漢字 €';\nGO\n";
+  const input = process.env.GDK_BACKEND === "wayland" ? await waylandInput() : null;
   await invoke("clipboard_write", { text: copied });
   assert.equal(await invoke("clipboard_read"), copied);
+  input?.stdin.end();
   // The AppImage runs from its own read-only folder: Save must not start there.
   assert.equal(await invoke("save_folder"), flatpak ? null : process.env.HOME);
   const scriptPath = path.join(dataDir, "smoke.sql");

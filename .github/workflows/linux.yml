@@ -65,7 +65,7 @@ jobs:
       - name: Linux build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libdbus-1-dev libkrb5-dev libicu-dev libsecret-1-0 libodbc2 gnome-keyring dbus-x11 xvfb xauth webkit2gtk-driver squashfs-tools flatpak flatpak-builder ostree libarchive-tools
+          sudo apt-get install -y build-essential curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libdbus-1-dev libkrb5-dev libicu-dev libsecret-1-0 libodbc2 gnome-keyring dbus-x11 xvfb xauth webkit2gtk-driver squashfs-tools flatpak flatpak-builder ostree libarchive-tools mutter python3-gi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -101,11 +101,13 @@ jobs:
         run: |
           cargo install tauri-driver --version 2.1.0 --locked
           bash scripts/test-linux-native.sh
+          QUERVIO_NATIVE_DISPLAY=wayland bash scripts/test-linux-native.sh
       - name: Native Flatpak smoke test
         run: |
           version=$(node -p "require('./package.json').version")
           flatpak install --user --noninteractive -y "target/flatpak/Quervio_${version}_$(uname -m).flatpak"
           QUERVIO_NATIVE_FORMAT=flatpak bash scripts/test-linux-native.sh
+          QUERVIO_NATIVE_FORMAT=flatpak QUERVIO_NATIVE_DISPLAY=wayland bash scripts/test-linux-native.sh
       - name: Stage public packages and checksums
         run: bash scripts/stage-linux-release.sh
       - name: No forbidden component, and every license text

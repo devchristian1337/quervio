@@ -2,7 +2,7 @@
 # Real packaged WebKitGTK application, without ?mock or saved user profiles.
 # Requires tauri-driver, WebKitWebDriver, xvfb-run and GNOME Keyring.
 # QUERVIO_NATIVE_DISPLAY=wayland runs it in a headless GNOME compositor (mutter)
-# without XWayland, instead of Xvfb.
+# without XWayland, instead of Xvfb. It also requires mutter and python3-gi.
 set -euo pipefail
 umask 077
 if [[ "${QUERVIO_PRIVATE_NATIVE_TEST:-}" != 1 ]]; then
@@ -15,8 +15,13 @@ if [[ "${QUERVIO_PRIVATE_NATIVE_TEST:-}" != 1 ]]; then
   fi
   profile="$(mktemp -d)"
   cleanup() {
-    # The private document portal can still be unmounting as its bus exits.
-    if command -v fusermount3 >/dev/null; then fusermount3 -uz "$profile/runtime/doc" 2>/dev/null || true; fi
+    # The private document portal can still be unmounting as its bus exits, and
+    # WebKit still writing its cache: until they are gone, try again.
+    for _ in {1..20}; do
+      fusermount3 -uz "$profile/runtime/doc" 2>/dev/null || true
+      if rm -rf -- "$profile" 2>/dev/null; then return; fi
+      sleep 0.25
+    done
     rm -rf -- "$profile"
   }
   trap cleanup EXIT
