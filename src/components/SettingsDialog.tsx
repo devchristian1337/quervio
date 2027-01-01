@@ -35,8 +35,7 @@ import { cn } from "@/lib/utils";
 import { useSettingsDialog, type SettingsSection } from "@/stores/dialogs";
 import { useUpdates } from "@/stores/updates";
 import { EDITOR_FONT_SIZE, useSettings, type Density, type Indent } from "@/stores/settings";
-// The app tile: Q Prisma v2 on its graphite ground, as on the desktop.
-import prismaTile from "@/assets/quervio-q-prisma-v2.png";
+import prisma from "@/assets/quervio-q-prisma-v2-trasparente.png";
 import interLicence from "@/assets/fonts/Inter-LICENSE.txt?raw";
 import jetBrainsLicence from "@/assets/fonts/JetBrainsMono-OFL.txt?raw";
 
@@ -835,8 +834,9 @@ function AboutSection() {
 
   return (
     <>
-      <div className="mb-6 flex items-center gap-4">
-        <img src={prismaTile} alt="" className="size-16 rounded-2xl object-contain" draggable={false} />
+      <div className="mb-6 flex items-center gap-2">
+        {/* No tile, which would be a black square on light themes. The margin takes back the padding of the image. */}
+        <img src={prisma} alt="" className="-ml-2.5 size-16 object-contain select-none" draggable={false} />
         <div className="text-xl font-semibold tracking-tight">Quervio</div>
       </div>
       <Row label="Version">
