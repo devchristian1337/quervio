@@ -1,13 +1,13 @@
 //! The user's settings, stored as JSON written by the frontend. Rust only
 //! keeps the file; the shape and the defaults live in src/stores/settings.ts.
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use tauri::State;
+use quervio_core::files::{write_app_file, write_app_file_keeping_backup};
+use tauri::{AppHandle, Manager, State};
 
-use crate::explorer::{CommandResult, message};
+use crate::explorer::{CommandResult, blocking, message};
 
 pub struct SettingsState {
     path: PathBuf,
@@ -41,30 +41,14 @@ impl SettingsState {
     pub fn save(&self, settings: &str) -> CommandResult<()> {
         validate(settings)?;
         let mut unreadable = self.unreadable.lock().map_err(message)?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(message)?;
-        }
-        let temporary = self
-            .path
-            .with_file_name(format!("settings.json.tmp.{}", uuid::Uuid::new_v4()));
-        let written = (|| -> CommandResult<()> {
-            let mut file = std::fs::File::create(&temporary).map_err(message)?;
-            file.write_all(settings.as_bytes()).map_err(message)?;
-            file.sync_all().map_err(message)?;
-            drop(file);
-            if *unreadable && self.path.exists() {
-                // If it cannot be set aside, it is not overwritten either.
-                std::fs::rename(&self.path, self.path.with_file_name("settings.json.bak"))
-                    .map_err(message)?;
-            }
-            std::fs::rename(&temporary, &self.path).map_err(message)
-        })();
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temporary);
+        if *unreadable {
+            write_app_file_keeping_backup(&self.path, settings.as_bytes())
         } else {
-            *unreadable = false;
+            write_app_file(&self.path, settings.as_bytes())
         }
-        written
+        .map_err(message)?;
+        *unreadable = false;
+        Ok(())
     }
 }
 
@@ -77,15 +61,15 @@ fn validate(settings: &str) -> CommandResult<&str> {
 
 /// The saved settings, if any.
 #[tauri::command]
-pub fn settings_load(state: State<'_, SettingsState>) -> CommandResult<Option<String>> {
-    state.load()
+pub async fn settings_load(app: AppHandle) -> CommandResult<Option<String>> {
+    blocking(move || app.state::<SettingsState>().load()).await
 }
 
 /// Saves the settings through a temporary file, so a crash never leaves
 /// half of it.
 #[tauri::command]
-pub fn settings_save(state: State<'_, SettingsState>, settings: String) -> CommandResult<()> {
-    state.save(&settings)
+pub async fn settings_save(app: AppHandle, settings: String) -> CommandResult<()> {
+    blocking(move || app.state::<SettingsState>().save(&settings)).await
 }
 
 /// Where Quervio keeps its files, for the About page.
@@ -166,7 +150,7 @@ mod tests {
         let leftover: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(
             leftover.is_empty(),

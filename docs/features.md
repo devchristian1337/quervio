@@ -92,7 +92,8 @@ or database. Query tabs keep their dedicated Rust sessions.
   and server switches. Local commands require that explicit confirmation.
   Destructive Statements of the expanded script need the same confirmation as
   in a normal query on Production, and after any `:connect`, which may reach
-  another server. A declined review discards its preview.
+  another server. A declined review discards its preview. Variable names ignore
+  case, as in sqlcmd.
 - Administrative SQL previews are tied to the opened destination session, expire
   after five minutes and can be used once. Microsoft operations also validate the
   destination and approved arguments. Long operations can be cancelled.

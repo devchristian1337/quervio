@@ -99,6 +99,8 @@ export type TableFolder = "columns" | "keys" | "indexes" | "triggers";
 
 export const api = {
   listConnections: () => invoke<SavedConnection[]>("list_connections"),
+  /** Why connections.json could not be read; null when it was, or there is none. */
+  connectionsUnreadable: () => invoke<string | null>("connections_unreadable"),
   listConnectionGroups: () => invoke<string[]>("list_connection_groups"),
   updateConnectionGroup: (name: string, newName: string | null) =>
     invoke<void>("update_connection_group", { name, newName }),

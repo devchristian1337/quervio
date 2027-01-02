@@ -86,9 +86,8 @@ fn accept(data_dir: &Path, shown: &str) -> CommandResult<()> {
     if shown != id {
         return Err("The terms changed. Read them again.".into());
     }
-    let file = file(data_dir);
-    std::fs::create_dir_all(data_dir.join("components")).map_err(message)?;
-    std::fs::write(file, serde_json::json!({ "accepted": id }).to_string()).map_err(message)
+    let accepted = serde_json::json!({ "accepted": id }).to_string();
+    quervio_core::files::write_app_file(&file(data_dir), accepted.as_bytes()).map_err(message)
 }
 
 #[tauri::command]

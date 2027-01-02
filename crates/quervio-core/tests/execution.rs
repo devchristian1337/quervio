@@ -5,9 +5,11 @@
 //! cargo test -p quervio-core --test execution -- --ignored
 //! ```
 
+#![expect(clippy::unwrap_used, reason = "in a test, a panic is the failure")]
+
 use std::time::{Duration, Instant};
 
-use quervio_core::execution::{CancelToken, ExecutionEvent, Outcome};
+use quervio_core::execution::{CancelToken, ExecutionEvent, Outcome, TransactionEnd};
 use quervio_core::results::{ResultLimits, SharedResults};
 use quervio_core::session::Session;
 
@@ -268,8 +270,8 @@ async fn stores_values_formatted_like_ssms() {
         )
         .await;
     assert_eq!(outcome, Outcome::Succeeded);
-    let sets = results.read().unwrap();
-    let set = &sets[0];
+    let set = results.get(0).unwrap();
+    let set = set.read().unwrap();
     let row: Vec<_> = (0..set.columns().len())
         .map(|c| {
             set.cell(0, c)
@@ -328,12 +330,8 @@ async fn the_row_limit_stops_the_execution_and_keeps_the_session() {
         )
         .await;
     assert_eq!(outcome, Outcome::Cancelled);
-    assert_eq!(
-        results.read().unwrap().len(),
-        1,
-        "second statement must not run"
-    );
-    assert_eq!(results.read().unwrap()[0].row_count(), 10);
+    assert_eq!(results.len(), 1, "second statement must not run");
+    assert_eq!(results.get(0).unwrap().read().unwrap().row_count(), 10);
     assert!(
         log.iter().any(|e| e.contains("limit of 10 rows")),
         "{log:#?}"
@@ -363,7 +361,7 @@ async fn large_result_sets_report_progress() {
             },
         )
         .await;
-    assert_eq!(results.read().unwrap()[0].row_count(), 300_000);
+    assert_eq!(results.get(0).unwrap().read().unwrap().row_count(), 300_000);
     assert!(progress > 0, "no progress events while streaming");
 }
 
@@ -377,10 +375,22 @@ async fn ending_transactions_commits_or_rolls_back_all_levels() {
         0,
     )
     .await;
-    assert_eq!(session.end_transactions(true).await.unwrap(), 0);
+    assert_eq!(
+        session
+            .end_transactions(TransactionEnd::Commit)
+            .await
+            .unwrap(),
+        0
+    );
     let (_, log) = run(&mut session, "BEGIN TRAN; INSERT #t VALUES (3);", 0).await;
     assert_eq!(log.last().unwrap(), "done Succeeded in master, tran 1");
-    assert_eq!(session.end_transactions(false).await.unwrap(), 0);
+    assert_eq!(
+        session
+            .end_transactions(TransactionEnd::RollBack)
+            .await
+            .unwrap(),
+        0
+    );
 
     let results = SharedResults::default();
     session
@@ -393,15 +403,60 @@ async fn ending_transactions_commits_or_rolls_back_all_levels() {
             |_| {},
         )
         .await;
-    let sets = results.read().unwrap();
-    let values: Vec<_> = (0..sets[0].row_count())
-        .map(|row| sets[0].cell(row, 0).unwrap().text.unwrap())
+    let set = results.get(0).unwrap();
+    let set = set.read().unwrap();
+    let values: Vec<_> = (0..set.row_count())
+        .map(|row| set.cell(row, 0).unwrap().text.unwrap())
         .collect();
     assert_eq!(
         values,
         ["1", "2"],
         "committed rows stay, the rolled back one is gone"
     );
+}
+
+/// An export of a finished Result Set must not stop the one still streaming.
+#[tokio::test]
+#[ignore = "needs SQL Server: docker compose up -d --wait"]
+async fn reading_one_result_set_does_not_hold_up_the_next() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut session = open().await;
+    let results = SharedResults::default();
+    let released = std::sync::Arc::new(AtomicBool::new(false));
+    let mut exporting = None;
+    let outcome = session
+        .execute(
+            "SELECT 1 AS a; SELECT TOP (5000) a.object_id FROM sys.all_columns a CROSS JOIN sys.all_columns b",
+            0,
+            &CancelToken::new(),
+            &results,
+            ResultLimits::default(),
+            |event| match event {
+                ExecutionEvent::ResultSetFinished { index: 0, .. } => {
+                    let first = results.get(0).unwrap();
+                    let released = released.clone();
+                    let (holds, held) = std::sync::mpsc::channel();
+                    exporting = Some(std::thread::spawn(move || {
+                        let _reading = first.read().unwrap();
+                        holds.send(()).unwrap();
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        released.store(true, Ordering::SeqCst);
+                    }));
+                    held.recv().unwrap();
+                }
+                ExecutionEvent::ResultSetFinished { index: 1, rows } => {
+                    assert_eq!(rows, 5000);
+                    assert!(
+                        !released.load(Ordering::SeqCst),
+                        "the second Result Set waited for the reader of the first"
+                    );
+                }
+                _ => {}
+            },
+        )
+        .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    exporting.unwrap().join().unwrap();
 }
 
 /// The transactions the Server itself counts for a Session, asked from another.
@@ -436,7 +491,7 @@ async fn transactions_are_reported_and_ended_while_statements_do_not_run() {
         "SHOWPLAN_ALL",
         "SHOWPLAN_TEXT",
     ] {
-        for commit in [true, false] {
+        for how in [TransactionEnd::Commit, TransactionEnd::RollBack] {
             let mut session = open().await;
             let id = spid(&mut session).await;
             run(&mut session, "BEGIN TRANSACTION;", 0).await;
@@ -446,11 +501,7 @@ async fn transactions_are_reported_and_ended_while_statements_do_not_run() {
                 "done Succeeded in master, tran 1",
                 "{setting}"
             );
-            assert_eq!(
-                session.end_transactions(commit).await.unwrap(),
-                0,
-                "{setting}"
-            );
+            assert_eq!(session.end_transactions(how).await.unwrap(), 0, "{setting}");
             assert_eq!(
                 server_transactions(&id).await.as_deref(),
                 Some("0"),
@@ -462,7 +513,13 @@ async fn transactions_are_reported_and_ended_while_statements_do_not_run() {
     let mut session = open().await;
     let (_, log) = run(&mut session, "SET NOEXEC ON", 0).await;
     assert_eq!(log.last().unwrap(), "done Succeeded in master, tran 0");
-    assert_eq!(session.end_transactions(true).await.unwrap(), 0);
+    assert_eq!(
+        session
+            .end_transactions(TransactionEnd::Commit)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -481,7 +538,12 @@ async fn a_session_that_cannot_come_back_says_so_and_a_recoverable_one_goes_on()
         assert_eq!(outcome, Outcome::Failed, "{setup}");
         assert!(log[log.len() - 2].ends_with("tran 0"), "{log:#?}");
         assert!(log.last().unwrap().starts_with("disconnected"), "{log:#?}");
-        assert!(session.end_transactions(true).await.is_err());
+        assert!(
+            session
+                .end_transactions(TransactionEnd::Commit)
+                .await
+                .is_err()
+        );
         assert!(session.is_lost().await);
     }
 

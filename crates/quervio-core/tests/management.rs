@@ -106,7 +106,7 @@ async fn estimated_plans_do_not_execute_writes_and_do_not_enter_result_limits() 
     assert_eq!(outcome, Outcome::Succeeded);
     assert!(!plans.is_empty());
     assert!(plans[0].contains("ShowPlanXML"));
-    assert!(results.read().unwrap().is_empty());
+    assert!(results.is_empty());
     let rows = session
         .query_table("SELECT COUNT(*) FROM dbo.Items", 1)
         .await

@@ -1,13 +1,17 @@
 //! Times the operations on a large Result Set, without a Server:
 //! `cargo run --release -p quervio-core --example bench_results [rows]`.
 
+#![expect(clippy::unwrap_used, reason = "a benchmark ends at the first error")]
+
 use std::hint::black_box;
 use std::io::Write;
 use std::time::Instant;
 
 use mssql_tds::datatypes::row_writer::RowWriter;
 use mssql_tds::datatypes::sql_string::EncodingType;
-use quervio_core::results::{ColumnKind, ResultColumn, ResultSet, RowChunk, SortDirection};
+use quervio_core::results::{
+    ColumnKind, Headers, ResultColumn, ResultSet, RowChunk, SearchDirection, SortDirection,
+};
 
 fn time<T>(name: &str, runs: usize, mut run: impl FnMut() -> T) {
     let mut times: Vec<f64> = (0..runs)
@@ -68,7 +72,7 @@ fn fill(rows: usize) -> ResultSet {
                 seed % 28 + 1
             ),
         );
-        if seed % 5 == 0 {
+        if seed.is_multiple_of(5) {
             chunk.write_null(5);
         } else {
             text(5, "Ordinary note, with a comma and some words");
@@ -94,13 +98,13 @@ fn main() {
         set.window(rows / 2, 200, 500).len()
     });
     time("find, no match (ASCII)", 3, || {
-        set.find_cell("zzzz-missing", None, false)
+        set.find_cell("zzzz-missing", None, SearchDirection::Forwards)
     });
     time("find, no match (accented)", 3, || {
-        set.find_cell("perché", None, false)
+        set.find_cell("perché", None, SearchDirection::Forwards)
     });
     time("find, last row", 3, || {
-        set.find_cell(&(rows - 1).to_string(), None, false)
+        set.find_cell(&(rows - 1).to_string(), None, SearchDirection::Forwards)
     });
     for (name, column) in [
         ("number", 0),
@@ -127,14 +131,16 @@ fn main() {
         let mut out = std::io::Cursor::new(Vec::new());
         set.write_xlsx(&mut out).map(|()| out.into_inner().len())
     });
-    time("copy text", 3, || set.copy_text(0..rows, 0..6, true).len());
+    time("copy text", 3, || {
+        set.copy_text(0..rows, 0..6, Headers::Included).len()
+    });
     time("copy Markdown", 3, || set.markdown(0..rows, 0..6).len());
     set.sort(Some((1, SortDirection::Descending)));
     time("sorted: find, no match", 3, || {
-        set.find_cell("zzzz-missing", None, false)
+        set.find_cell("zzzz-missing", None, SearchDirection::Forwards)
     });
     time("sorted: copy text", 3, || {
-        set.copy_text(0..rows, 0..6, true).len()
+        set.copy_text(0..rows, 0..6, Headers::Included).len()
     });
 
     let script: String = (0..20_000)

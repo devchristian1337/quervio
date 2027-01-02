@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use sqruff_lib::core::config::FluffConfig;
 use sqruff_lib::core::linter::core::Linter;
 
+use crate::tsql::{self, is_name_char};
+
 /// Settings > Editor > Formatting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,11 +126,11 @@ fn independent_statements(sql: &str) -> Vec<Statement<'_>> {
     let mut depth = 0i32;
     let mut i = 0;
     while i < bytes.len() {
-        if let Some(end) = skip_text(sql, i) {
-            if end > bytes.len() {
+        if let Some(text) = tsql::skip(sql, i) {
+            if !text.closed {
                 return Vec::new();
             }
-            i = end;
+            i = text.end;
             continue;
         }
         match bytes[i] {
@@ -232,10 +234,6 @@ fn with_unicode_prefixes(formatted: &str, prefixes: &[(usize, char)]) -> Result<
     Ok(out)
 }
 
-fn is_name_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '@' | '#' | '$')
-}
-
 /// Byte offsets of the opening quote of each string literal, read the way
 /// SQL Server reads the script: `--` and nested `/* */` comments, doubled
 /// quotes inside strings, and "…" and […] names skipped.
@@ -247,61 +245,19 @@ fn string_starts(sql: &str) -> Vec<usize> {
         if bytes[i] == b'\'' {
             starts.push(i);
         }
-        i = skip_text(sql, i).unwrap_or(i + 1);
+        i = tsql::skip(sql, i).map_or(i + 1, |text| text.end);
     }
     starts
-}
-
-/// Where the comment, string or quoted name that starts at byte `i` ends;
-/// past the end of `sql` when it is never closed. `None` when none starts there.
-fn skip_text(sql: &str, mut i: usize) -> Option<usize> {
-    let bytes = sql.as_bytes();
-    match bytes[i] {
-        b'-' if bytes.get(i + 1) == Some(&b'-') => {
-            Some(sql[i..].find('\n').map_or(bytes.len(), |end| i + end))
-        }
-        b'/' if bytes.get(i + 1) == Some(&b'*') => {
-            let mut depth = 0;
-            while i < bytes.len() {
-                if bytes[i..].starts_with(b"/*") {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i..].starts_with(b"*/") {
-                    depth -= 1;
-                    i += 2;
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-            Some(bytes.len() + 1)
-        }
-        quote @ (b'\'' | b'"' | b'[') => {
-            let close = if quote == b'[' { b']' } else { quote };
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == close {
-                    // A doubled closing character is an escaped one.
-                    if bytes.get(i + 1) != Some(&close) {
-                        return Some(i + 1);
-                    }
-                    i += 1;
-                }
-                i += 1;
-            }
-            Some(bytes.len() + 1)
-        }
-        _ => None,
-    }
 }
 
 /// One Linter per style: building one reads the rules, which takes longer
 /// than formatting a Batch.
 fn linter(style: Style) -> Result<Arc<Linter>, String> {
     static LINTERS: OnceLock<Mutex<HashMap<Style, Arc<Linter>>>> = OnceLock::new();
-    let mut linters = LINTERS.get_or_init(Default::default).lock().unwrap();
+    let mut linters = LINTERS
+        .get_or_init(Default::default)
+        .lock()
+        .expect("lock poisoned");
     if let Some(linter) = linters.get(&style) {
         return Ok(linter.clone());
     }

@@ -27,6 +27,7 @@ impl Registration {
             use std::os::windows::io::FromRawHandle;
             // Retaining a process handle prevents Windows from recycling its PID
             // between taking the shutdown snapshot and terminating the process.
+            // SAFETY: OpenProcess takes no pointers; it returns null on failure.
             let raw = unsafe {
                 windows_sys::Win32::System::Threading::OpenProcess(
                     windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION,
@@ -35,18 +36,25 @@ impl Registration {
                 )
             };
             if !raw.is_null() {
+                // SAFETY: `raw` was just opened, is not null, and nobody else owns it.
                 let handle = unsafe { ProcessHandle::from_raw_handle(raw) };
-                children().lock().unwrap().insert(pid, Arc::new(handle));
+                children()
+                    .lock()
+                    .expect("lock poisoned")
+                    .insert(pid, Arc::new(handle));
             }
         }
         #[cfg(not(windows))]
-        children().lock().unwrap().insert(pid, Arc::new(()));
+        children()
+            .lock()
+            .expect("lock poisoned")
+            .insert(pid, Arc::new(()));
         Self(pid)
     }
 }
 impl Drop for Registration {
     fn drop(&mut self) {
-        children().lock().unwrap().remove(&self.0);
+        children().lock().expect("lock poisoned").remove(&self.0);
     }
 }
 pub async fn terminate_tree(pid: u32) {
@@ -77,7 +85,7 @@ pub async fn terminate_tree(pid: u32) {
 pub async fn shutdown() {
     let processes = children()
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .iter()
         .map(|(pid, handle)| (*pid, Arc::clone(handle)))
         .collect::<Vec<_>>();

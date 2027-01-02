@@ -1,0 +1,2 @@
+# In a test, a panic is the failure.
+allow-unwrap-in-tests = true

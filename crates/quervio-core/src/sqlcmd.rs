@@ -1,5 +1,6 @@
 //! SQLCMD editor preprocessing. File access requires separate consent before
 //! includes are snapshotted; executing the expanded script needs final approval.
+use crate::tsql::State;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -60,100 +61,25 @@ impl From<&str> for PrepareError {
         Self::Invalid(message.into())
     }
 }
-#[derive(Default)]
-struct Lexer {
-    quote: bool,
-    bracket: bool,
-    double: bool,
-    comment: u32,
+/// Whether the user agreed to the script reading its `:r` files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileAccess {
+    Denied,
+    Allowed,
 }
-impl Lexer {
-    fn clear(&self) -> bool {
-        !self.quote && !self.bracket && !self.double && self.comment == 0
-    }
-    fn feed(&mut self, line: &str) {
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            let a = bytes[i];
-            let b = bytes.get(i + 1).copied();
-            if self.comment > 0 {
-                if a == b'/' && b == Some(b'*') {
-                    self.comment += 1;
-                    i += 2;
-                } else if a == b'*' && b == Some(b'/') {
-                    self.comment -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-                continue;
-            }
-            if self.quote {
-                if a == b'\'' {
-                    if b == Some(b'\'') {
-                        i += 2;
-                        continue;
-                    }
-                    self.quote = false;
-                }
-                i += 1;
-                continue;
-            }
-            if self.bracket {
-                if a == b']' {
-                    if b == Some(b']') {
-                        i += 2;
-                        continue;
-                    }
-                    self.bracket = false;
-                }
-                i += 1;
-                continue;
-            }
-            if self.double {
-                if a == b'"' {
-                    if b == Some(b'"') {
-                        i += 2;
-                        continue;
-                    }
-                    self.double = false;
-                }
-                i += 1;
-                continue;
-            }
-            if a == b'-' && b == Some(b'-') {
-                break;
-            }
-            if a == b'/' && b == Some(b'*') {
-                self.comment = 1;
-                i += 2;
-                continue;
-            }
-            if a == b'\'' {
-                self.quote = true;
-            }
-            if a == b'[' {
-                self.bracket = true;
-            }
-            if a == b'"' {
-                self.double = true;
-            }
-            i += 1;
-        }
-    }
-}
+
 const MAX_EXPANDED_BYTES: usize = 8 * 1024 * 1024;
 
 struct Parser {
     steps: Vec<Step>,
+    /// By [`variable_key`].
     variables: HashMap<String, String>,
     sql: String,
     lines: Vec<SourceLine>,
-    lexer: Lexer,
+    state: State,
     stack: Vec<PathBuf>,
     bytes: usize,
-    allow_file_reads: bool,
+    file_access: FileAccess,
 }
 impl Parser {
     fn account_bytes(&mut self, added: usize) -> Result<(), PrepareError> {
@@ -192,7 +118,7 @@ impl Parser {
             let name = &value[..end];
             let replacement = self
                 .variables
-                .get(name)
+                .get(&variable_key(name))
                 .cloned()
                 .or_else(|| std::env::var(name).ok())
                 .ok_or_else(|| {
@@ -222,7 +148,7 @@ impl Parser {
             let ending = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
             let line = line.strip_suffix(ending).unwrap_or(line);
             let trim = line.trim();
-            if self.lexer.clear() && !trim.starts_with("--") {
+            if self.state == State::Code && !trim.starts_with("--") {
                 let expanded = self.expand(trim)?;
                 let trimmed = expanded.trim();
                 if let Some(repeat) = go_repeat(trimmed)? {
@@ -237,21 +163,22 @@ impl Parser {
                 let tail = trimmed.get(head.len()..).unwrap_or("").trim();
                 if head == ":setvar" {
                     let tokens = words(tail)?;
-                    if tokens.len() < 1 || tokens.len() > 2 {
-                        return Err("Use :setvar name \"value\".".into());
-                    }
-                    if tokens.len() == 1 {
-                        self.variables.remove(&tokens[0]);
-                    } else {
-                        self.account_bytes(tokens[1].len())?;
-                        self.variables.insert(tokens[0].clone(), tokens[1].clone());
+                    match tokens.as_slice() {
+                        [name] => {
+                            self.variables.remove(&variable_key(name));
+                        }
+                        [name, value] => {
+                            self.account_bytes(value.len())?;
+                            self.variables.insert(variable_key(name), value.clone());
+                        }
+                        _ => return Err("Use :setvar name \"value\".".into()),
                     }
                     continue;
                 }
                 if head == ":r" {
                     // Even resolving a UNC path or a local junction may contact a
                     // remote host using the Windows user's identity.
-                    if !self.allow_file_reads {
+                    if self.file_access == FileAccess::Denied {
                         return Err(PrepareError::FileAccessRequired);
                     }
                     let tokens = words(tail)?;
@@ -278,14 +205,12 @@ impl Parser {
                     self.stack.pop();
                     continue;
                 }
-                if trimmed.starts_with("!!") {
+                if let Some(command) = trimmed
+                    .strip_prefix("!!")
+                    .or_else(|| trimmed.strip_prefix(":!!"))
+                {
                     self.flush(1);
-                    self.steps.push(Step::Shell(trimmed[2..].trim().into()));
-                    continue;
-                }
-                if trimmed.starts_with(":!!") {
-                    self.flush(1);
-                    self.steps.push(Step::Shell(trimmed[3..].trim().into()));
+                    self.steps.push(Step::Shell(command.trim().into()));
                     continue;
                 }
                 if head.starts_with(':') {
@@ -386,20 +311,25 @@ impl Parser {
             };
             expanded.push_str(ending);
             for expanded_line in expanded.split_inclusive('\n') {
-                if self.lexer.clear()
+                if self.state == State::Code
                     && !expanded_line.trim().starts_with("--")
                     && let Some(repeat) = go_repeat(expanded_line.trim())?
                 {
                     self.flush(repeat);
                     continue;
                 }
-                self.lexer.feed(expanded_line);
+                self.state = self.state.after(expanded_line);
                 self.sql.push_str(expanded_line);
                 self.lines.push(source.clone());
             }
         }
         Ok(())
     }
+}
+
+/// Scripting variables are case-insensitive, as in sqlcmd: `:setvar Db` sets `$(DB)`.
+fn variable_key(name: &str) -> String {
+    name.to_uppercase()
 }
 
 fn go_repeat(trimmed: &str) -> Result<Option<u32>, PrepareError> {
@@ -470,17 +400,17 @@ pub fn prepare(
     text: &str,
     file: Option<&Path>,
     base_line: u32,
-    allow_file_reads: bool,
+    file_access: FileAccess,
 ) -> Result<Script, PrepareError> {
     let mut parser = Parser {
         steps: Vec::new(),
         variables: HashMap::new(),
         sql: String::new(),
         lines: Vec::new(),
-        lexer: Lexer::default(),
+        state: State::Code,
         stack: Vec::new(),
         bytes: 0,
-        allow_file_reads,
+        file_access,
     };
     // The editor file is only a base path. Do not canonicalize it here:
     // that would access the filesystem before include consent, even without :r.
@@ -516,7 +446,7 @@ mod tests {
     use super::*;
     #[test]
     fn commands_in_multiline_comments_are_not_executed() {
-        let script = prepare("/*\n!! del x\n*/\nSELECT 1", None, 0, false).unwrap();
+        let script = prepare("/*\n!! del x\n*/\nSELECT 1", None, 0, FileAccess::Denied).unwrap();
         assert_eq!(script.steps.len(), 1);
         assert!(matches!(&script.steps[0],Step::Sql{sql,..} if sql.contains("!! del")));
     }
@@ -526,7 +456,7 @@ mod tests {
             ":setvar name \"Some DB\"\nSELECT '$(name)';\nGO 2",
             None,
             4,
-            false,
+            FileAccess::Denied,
         )
         .unwrap();
         assert!(
@@ -534,8 +464,33 @@ mod tests {
         );
     }
     #[test]
+    fn variable_names_ignore_case() {
+        let script = ":setvar Db Sales\nUSE $(db);\n:setvar DB Archive\nUSE $(Db);\n";
+        let script = prepare(script, None, 0, FileAccess::Denied).unwrap();
+        assert_eq!(script.preview(), "USE Sales;\nUSE Archive;\nGO 1");
+        // Removing it in any case leaves nothing behind.
+        let removed = ":setvar Quervio_Gone x\n:setvar QUERVIO_GONE\nSELECT $(quervio_gone)";
+        assert!(prepare(removed, None, 0, FileAccess::Denied).is_err());
+    }
+
+    /// An environment variable must never stand in for one the script sets.
+    #[test]
+    fn a_variable_of_the_script_wins_over_the_environment_in_any_case() {
+        let var = "QUERVIO_TEST_SQLCMD_CASE";
+        // SAFETY: unique env var name used only by this test.
+        unsafe { std::env::set_var(var, "environment") };
+        let script = format!(":setvar {} script\nSELECT $({var})", var.to_lowercase());
+        let preview = prepare(&script, None, 0, FileAccess::Denied)
+            .unwrap()
+            .preview();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(var) };
+        assert_eq!(preview, "SELECT script\nGO 1");
+    }
+
+    #[test]
     fn refuses_missing_variables_before_execution() {
-        assert!(prepare("SELECT '$(missing)'", None, 0, false).is_err());
+        assert!(prepare("SELECT '$(missing)'", None, 0, FileAccess::Denied).is_err());
     }
     #[test]
     fn recognizes_output_and_os_commands() {
@@ -543,14 +498,20 @@ mod tests {
             ":out \"C:\\folder name\\out.txt\"\n!! dir\n:on error exit",
             None,
             0,
-            false,
+            FileAccess::Denied,
         )
         .unwrap();
         assert_eq!(script.steps.len(), 3);
     }
     #[test]
     fn preview_hides_connect_password() {
-        let script = prepare(":connect localhost -U sa -P secret", None, 0, false).unwrap();
+        let script = prepare(
+            ":connect localhost -U sa -P secret",
+            None,
+            0,
+            FileAccess::Denied,
+        )
+        .unwrap();
         assert!(!script.preview().contains("secret"));
     }
 
@@ -563,7 +524,7 @@ mod tests {
             ":setvar directive \":r\"\n$(directive) missing-include.sql",
         ] {
             assert!(matches!(
-                prepare(text, None, 0, false),
+                prepare(text, None, 0, FileAccess::Denied),
                 Err(PrepareError::FileAccessRequired)
             ));
         }
@@ -575,7 +536,7 @@ mod tests {
             "/*\n:r missing.sql\n*/\nSELECT 1;",
             Some(Path::new(r"\\quervio-audit.invalid\share\editor.sql")),
             0,
-            false,
+            FileAccess::Denied,
         )
         .unwrap();
         assert_eq!(script.steps.len(), 1);
@@ -589,11 +550,11 @@ mod tests {
         let nested = dir.path().join("nested.sql");
         std::fs::write(&child, ":r nested.sql").unwrap();
         std::fs::write(&nested, "SELECT 1;").unwrap();
-        let script = prepare(":r child.sql", Some(&root), 0, true).unwrap();
+        let script = prepare(":r child.sql", Some(&root), 0, FileAccess::Allowed).unwrap();
         std::fs::write(&nested, "SELECT 2;").unwrap();
         assert!(script.preview().contains("SELECT 1;"));
         std::fs::write(&nested, ":r child.sql").unwrap();
-        assert!(prepare(":r child.sql", Some(&root), 0, true).is_err());
+        assert!(prepare(":r child.sql", Some(&root), 0, FileAccess::Allowed).is_err());
     }
 
     #[test]
@@ -605,35 +566,43 @@ mod tests {
             bomb.push_str(&format!(":setvar v{i} \"$(v{p})$(v{p})\"\n", p = i - 1));
         }
         bomb.push_str("SELECT '$(v18)';\n");
-        let err = prepare(&bomb, None, 0, false).err().expect("must fail");
+        let err = prepare(&bomb, None, 0, FileAccess::Denied)
+            .err()
+            .expect("must fail");
         assert!(err.to_string().contains("8 MB"), "{err}");
     }
 
     #[test]
     fn exit_preserves_inner_parentheses_and_shell_works_without_space() {
-        let exit = prepare(":exit(SELECT (1 + 2))", None, 0, false).unwrap();
+        let exit = prepare(":exit(SELECT (1 + 2))", None, 0, FileAccess::Denied).unwrap();
         assert!(matches!(&exit.steps[0], Step::Exit(sql) if sql == "SELECT (1 + 2)"));
 
-        let shell = prepare("!!whoami\n:!!hostname", None, 0, false).unwrap();
+        let shell = prepare("!!whoami\n:!!hostname", None, 0, FileAccess::Denied).unwrap();
         assert!(matches!(&shell.steps[0], Step::Shell(cmd) if cmd == "whoami"));
         assert!(matches!(&shell.steps[1], Step::Shell(cmd) if cmd == "hostname"));
     }
 
     #[test]
     fn go_identifier_go_zero_and_signed_go_match_batch_semantics() {
-        let go_col = prepare("SELECT\n  go AS alias\nFROM dbo.T", None, 0, false).unwrap();
+        let go_col = prepare(
+            "SELECT\n  go AS alias\nFROM dbo.T",
+            None,
+            0,
+            FileAccess::Denied,
+        )
+        .unwrap();
         assert_eq!(go_col.steps.len(), 1);
         assert!(
             matches!(&go_col.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.contains("go AS alias"))
         );
 
-        let go_zero = prepare("SELECT 1\nGO 0\nSELECT 2", None, 0, false).unwrap();
+        let go_zero = prepare("SELECT 1\nGO 0\nSELECT 2", None, 0, FileAccess::Denied).unwrap();
         assert_eq!(go_zero.steps.len(), 1);
         assert!(
             matches!(&go_zero.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.trim() == "SELECT 2")
         );
 
-        let go_signed = prepare("SELECT 1\nGO +2", None, 0, false).unwrap();
+        let go_signed = prepare("SELECT 1\nGO +2", None, 0, FileAccess::Denied).unwrap();
         assert_eq!(go_signed.steps.len(), 1);
         assert!(
             matches!(&go_signed.steps[0], Step::Sql { sql, repeat: 1, .. } if sql.contains("GO +2"))
@@ -645,7 +614,14 @@ mod tests {
         let var = "QUERVIO_TEST_SQLCMD_MULTILINE";
         // SAFETY: unique env var name used only by this test.
         unsafe { std::env::set_var(var, "1\nGO\nSELECT 2") };
-        let script = prepare(&format!("SELECT $({var})\nSELECT 3"), None, 0, false).unwrap();
+        let script = prepare(
+            &format!("SELECT $({var})\nSELECT 3"),
+            None,
+            0,
+            FileAccess::Denied,
+        )
+        .unwrap();
+        // SAFETY: as above.
         unsafe { std::env::remove_var(var) };
         assert_eq!(script.steps.len(), 2);
         for step in &script.steps {
@@ -662,7 +638,7 @@ mod tests {
         fn a_script_without_commands_has_the_batches_of_an_ordinary_run(
             script in crate::batch::generated::script()
         ) {
-            let steps: Vec<_> = prepare(&script.text, None, 0, false).unwrap().steps.into_iter().map(|step| {
+            let steps: Vec<_> = prepare(&script.text, None, 0, FileAccess::Denied).unwrap().steps.into_iter().map(|step| {
                 let Step::Sql { sql, lines, repeat } = step else { panic!("not SQL") };
                 (sql, lines[0].line - 1, repeat)
             }).collect();

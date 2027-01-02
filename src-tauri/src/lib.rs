@@ -34,7 +34,7 @@ pub fn run() {
             app.manage(explorer::ExplorerState::open(
                 &data_dir,
                 &app.path().resource_dir()?,
-            )?);
+            ));
             app.manage(query::QueryState::default());
             app.manage(management::ManagementState::default());
             app.manage(language::LanguageState::default());
@@ -45,10 +45,10 @@ pub fn run() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(5));
-                if let Some(window) = handle.get_webview_window("main") {
-                    if !window.is_visible().unwrap_or(true) {
-                        let _ = window.show();
-                    }
+                if let Some(window) = handle.get_webview_window("main")
+                    && !window.is_visible().unwrap_or(true)
+                {
+                    let _ = window.show();
                 }
             });
             Ok(())
@@ -72,6 +72,7 @@ pub fn run() {
             language::language_close,
             explorer::list_connections,
             explorer::list_connection_groups,
+            explorer::connections_unreadable,
             explorer::update_connection_group,
             explorer::ssms_connections,
             explorer::ssms_import,

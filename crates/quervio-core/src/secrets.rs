@@ -3,11 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::error::{Error, Result};
+use crate::files;
 
 /// Where Saved Connection passwords are kept, keyed by connection id.
 pub trait SecretStore: Send + Sync {
@@ -59,7 +59,7 @@ impl LinuxSecretStore {
 #[cfg(target_os = "linux")]
 impl SecretStore for LinuxSecretStore {
     fn get(&self, id: &str) -> Result<Option<String>> {
-        let _guard = self.lock.lock().expect("secret store lock");
+        let _guard = self.lock.lock().expect("lock poisoned");
         match self.entry(id)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -68,12 +68,12 @@ impl SecretStore for LinuxSecretStore {
     }
 
     fn set(&self, id: &str, secret: &str) -> Result<()> {
-        let _guard = self.lock.lock().expect("secret store lock");
+        let _guard = self.lock.lock().expect("lock poisoned");
         self.entry(id)?.set_password(secret).map_err(Self::error)
     }
 
     fn delete(&self, id: &str) -> Result<()> {
-        let _guard = self.lock.lock().expect("secret store lock");
+        let _guard = self.lock.lock().expect("lock poisoned");
         match self.entry(id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(Self::error(error)),
@@ -106,36 +106,11 @@ impl DpapiSecretStore {
     }
 
     fn write(&self, entries: &BTreeMap<String, String>) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let temporary = unique_temp_path(&self.path);
-        let bytes = serde_json::to_vec_pretty(entries)?;
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&temporary);
-            return Err(error.into());
-        }
-        if let Err(error) = fs::rename(&temporary, &self.path) {
-            let _ = fs::remove_file(&temporary);
-            return Err(error.into());
-        }
-        Ok(())
+        Ok(files::write_app_file(
+            &self.path,
+            &serde_json::to_vec_pretty(entries)?,
+        )?)
     }
-}
-
-fn unique_temp_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
-    path.with_file_name(name)
 }
 
 fn zeroize_bytes(bytes: &mut [u8]) {
@@ -225,12 +200,24 @@ mod dpapi {
         }
     }
 
-    /// Copies DPAPI's output, wipes the LocalAlloc buffer, and frees it.
+    /// Copies DPAPI's output, wipes the buffer and frees it.
+    ///
+    /// # Safety
+    ///
+    /// `output` must come from a DPAPI call that succeeded, and not be used again.
     unsafe fn take(output: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        let slice =
+        // No data may come without a buffer, which a slice cannot be made from.
+        if output.pbData.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: not null, and the caller promises it is DPAPI's own buffer,
+        // which holds `cbData` initialized bytes that nothing else refers to.
+        let buffer =
             unsafe { std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize) };
-        let bytes = slice.to_vec();
-        super::zeroize_bytes(slice);
+        let bytes = buffer.to_vec();
+        super::zeroize_bytes(buffer);
+        // SAFETY: DPAPI allocates it with LocalAlloc and leaves it to the
+        // caller; `buffer` is not used past this point.
         unsafe { LocalFree(output.pbData.cast()) };
         bytes
     }
@@ -258,6 +245,7 @@ mod dpapi {
                 std::io::Error::last_os_error()
             )));
         }
+        // SAFETY: the call succeeded, so `output` is its result.
         Ok(unsafe { take(output) })
     }
 
@@ -293,6 +281,7 @@ mod dpapi {
                 std::io::Error::last_os_error()
             )));
         }
+        // SAFETY: the call succeeded, so `output` is its result.
         Ok(unsafe { take(output) })
     }
 }

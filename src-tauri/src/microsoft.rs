@@ -3,6 +3,7 @@ use crate::{
     explorer::{CommandResult, ExplorerState, message},
     management::{BridgeRequest, Progress},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::process::Stdio;
 use tauri::ipc::Channel;
@@ -45,19 +46,55 @@ fn remove_partial_files(arguments: &Value) {
     }
 }
 
-pub fn is_write(action: &str) -> bool {
-    matches!(
-        action,
-        "import"
-            | "dacPublish"
-            | "bacpacImport"
-            | "azureRestore"
-            | "azureRetention"
-            | "columnEncryption"
-            | "createColumnKeys"
-            | "rotateMasterKey"
-            | "encryptedQuery"
-    )
+/// What the bridge can be asked to do. Anything else is refused before it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BridgeAction {
+    Version,
+    Script,
+    Export,
+    Extract,
+    BacpacExport,
+    ImportPreview,
+    DacPreview,
+    AzureList,
+    AzureBackups,
+    Import,
+    DacPublish,
+    BacpacImport,
+    AzureRestore,
+    AzureRetention,
+    ColumnEncryption,
+    CreateColumnKeys,
+    RotateMasterKey,
+    EncryptedQuery,
+}
+
+impl BridgeAction {
+    /// Whether it may change a server or Azure, and so needs a confirmed
+    /// preview. Every action is named, so that a new one must be decided here.
+    pub fn is_write(self) -> bool {
+        match self {
+            Self::Version
+            | Self::Script
+            | Self::Export
+            | Self::Extract
+            | Self::BacpacExport
+            | Self::ImportPreview
+            | Self::DacPreview
+            | Self::AzureList
+            | Self::AzureBackups => false,
+            Self::Import
+            | Self::DacPublish
+            | Self::BacpacImport
+            | Self::AzureRestore
+            | Self::AzureRetention
+            | Self::ColumnEncryption
+            | Self::CreateColumnKeys
+            | Self::RotateMasterKey
+            | Self::EncryptedQuery => true,
+        }
+    }
 }
 
 pub async fn access_token(
@@ -111,35 +148,7 @@ pub async fn run(
     on_event: Channel<Progress>,
     cancel: quervio_core::execution::CancelToken,
 ) -> CommandResult<Value> {
-    let read_only = matches!(
-        request.action.as_str(),
-        "script"
-            | "dacPreview"
-            | "importPreview"
-            | "export"
-            | "extract"
-            | "bacpacExport"
-            | "azureList"
-            | "azureBackups"
-            | "version"
-    );
-    let known = read_only
-        || matches!(
-            request.action.as_str(),
-            "import"
-                | "dacPublish"
-                | "bacpacImport"
-                | "azureRestore"
-                | "azureRetention"
-                | "columnEncryption"
-                | "createColumnKeys"
-                | "rotateMasterKey"
-                | "encryptedQuery"
-        );
-    if !known {
-        return Err("Unknown Microsoft operation.".into());
-    }
-    if !read_only && !request.confirmed {
+    if request.action.is_write() && !request.confirmed {
         return Err("Confirm the Microsoft operation before executing it.".into());
     }
     crate::terms::require(explorer.data_dir())?;
@@ -238,5 +247,39 @@ pub async fn run(
                 "Microsoft bridge exited without a result ({status})."
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_have_the_names_the_page_and_the_bridge_use() {
+        for (name, writes) in [
+            ("version", false),
+            ("script", false),
+            ("export", false),
+            ("extract", false),
+            ("bacpacExport", false),
+            ("importPreview", false),
+            ("dacPreview", false),
+            ("azureList", false),
+            ("azureBackups", false),
+            ("import", true),
+            ("dacPublish", true),
+            ("bacpacImport", true),
+            ("azureRestore", true),
+            ("azureRetention", true),
+            ("columnEncryption", true),
+            ("createColumnKeys", true),
+            ("rotateMasterKey", true),
+            ("encryptedQuery", true),
+        ] {
+            let action: BridgeAction = serde_json::from_value(json!(name)).unwrap();
+            assert_eq!(action.is_write(), writes, "{name}");
+            assert_eq!(json!(action), json!(name));
+        }
+        assert!(serde_json::from_value::<BridgeAction>(json!("dropEverything")).is_err());
     }
 }

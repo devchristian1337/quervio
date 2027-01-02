@@ -32,6 +32,14 @@ rayon = "1"
 # Pinned exactly: 0.x API, see docs/adr/0006-formatter-sqruff.md
 sqruff-lib = "=0.44.0"
 
+# Rules the compiler checks for every crate; CI turns them into errors.
+[workspace.lints.clippy]
+# A release build ends at the first panic: say why one cannot happen, or return
+# an error. Tests may unwrap (clippy.toml).
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "warn"
+await_holding_lock = "warn"
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 # Thin LTO over 16 units builds in half the time of fat LTO over one, for a
 # larger executable (37 MB instead of 31) that runs as fast.

@@ -15,6 +15,7 @@ import { SettingsDialog } from "@/components/SettingsDialog";
 import { SsmsImportDialog } from "@/components/SsmsImportDialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useConnections } from "@/stores/connections";
+import { api } from "@/lib/api";
 import { restoreTabs } from "@/lib/session-restore";
 import { settleBeforeExit } from "@/lib/exit";
 import { useUpdateCheck } from "@/stores/updates";
@@ -100,6 +101,21 @@ function useSettingsWarning() {
   }, []);
 }
 
+// The app starts without the Saved Connections it cannot read, and says so.
+function useConnectionsWarning() {
+  useEffect(() => {
+    let shown = true;
+    void api.connectionsUnreadable().then((reason) => {
+      if (!reason || !shown) return;
+      toast.warning("Your saved connections could not be read", {
+        description: `${reason}. Your next change to them keeps the old file as connections.json.bak.`,
+        sticky: true,
+      });
+    }).catch(() => {});
+    return () => { shown = false; };
+  }, []);
+}
+
 // Reopens last run's Query Tabs once the Saved Connections are known.
 function useRestoreTabs() {
   const loaded = useConnections((s) => s.loaded);
@@ -114,6 +130,7 @@ export default function App() {
   useCloseGuard();
   useShowWindow();
   useSettingsWarning();
+  useConnectionsWarning();
   useRestoreTabs();
   useUpdateCheck();
   useEffect(preloadQueryTab, []);

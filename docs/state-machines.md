@@ -89,7 +89,9 @@ in `crates/quervio-core/src/execution.rs`.
 - E2. La voce in `running` esiste se e solo se l'Esecuzione è in corso, comunque finisca:
   la toglie `Registration` quando viene rilasciata, e solo se è ancora la sua.
 - E3. Sessione e registrazione si prendono in un passo solo (`QueryState::start`): chi chiude la
-  scheda trova l'Esecuzione da annullare, oppure l'Esecuzione non trova la Sessione.
+  scheda trova l'Esecuzione da annullare, oppure l'Esecuzione non trova la Sessione. Nello stesso passo
+  si controlla la protezione di Produzione, sull'Ambiente di quella Sessione; un rifiuto non tocca
+  l'uscita precedente.
 - E4. `finished` arriva dopo ogni altro evento dell'uscita. `sessionClosed` può solo seguirlo o,
   con un piano richiesto, precederlo di poco.
 - E5. `runId` cresce quando l'uscita nuova sostituisce la vecchia.
@@ -209,6 +211,8 @@ Righe in `crates/quervio-core/src/results.rs`, ordinamento in `src/lib/results.t
 - R3. Lo stato dell'ordinamento non dipende dalla griglia, che può essere smontata e rimontata.
 - R4. Un ordine calcolato su un Result set non si applica a un altro (`SortOrder::set`).
 - R5. I blocchi di righe letti prima di un ordinamento si scartano.
+- R6. Ogni Result set ha il suo lock (`SharedResults`): copia, esportazione e ordinamento di uno
+  completo non fermano quello ancora in streaming.
 
 | Da | Evento | A |
 |---|---|---|
@@ -234,6 +238,9 @@ Righe in `crates/quervio-core/src/results.rs`, ordinamento in `src/lib/results.t
 - C4. Modificare o eliminare una connessione chiude la sua Sessione dell'Object Explorer e invalida
   quella che si sta aprendo.
 - C5. Le connessioni senza login SQL non usano l'archivio delle password.
+- C6. `connections.json` illeggibile non impedisce l'avvio: l'elenco è vuoto e l'app avvisa. Il file
+  resta intatto fino al primo salvataggio, che lo conserva come `connections.json.bak`; se non può
+  conservarlo, non lo sovrascrive (`ConnectionStore::unreadable`).
 
 | Da | Evento | A |
 |---|---|---|
@@ -257,6 +264,7 @@ se la revisione del nodo e quella della connessione non sono cambiate.
 |---|---|---|
 | Nodo non caricato, in errore | espandi | `loading` |
 | `loading` | risposta | `ready` o `error` |
+| `loading` | 60 secondi senza risposta | `error`, Sessione chiusa: la lettura successiva riconnette |
 | `loading`, `ready`, `error` | aggiorna | `loading`, la risposta precedente è ignorata |
 | Qualsiasi | disconnetti, modifica o elimina la connessione | non caricato, Sessione chiusa |
 
@@ -524,3 +532,17 @@ Test: `queries-lifecycle.test.ts`, `result-tabs.spec.ts`,
 `a_new_execution_leaves_the_reads_of_the_last_output_alone`,
 `a_file_that_cannot_be_read_as_settings_is_kept_when_the_defaults_replace_it`,
 `an_unanswered_preview_frees_what_it_holds_when_it_expires`.
+
+### Issue 9 — Audit del codice Rust (1 gennaio 2027)
+
+| Difetto | Stato non valido | Prova |
+|---|---|---|
+| 9.1 | Con `connections.json` illeggibile l'app terminava all'avvio senza messaggi. | Test, avvio reale su Linux |
+| 9.2 | Esportare, copiare o ordinare un Result set completo fermava lo streaming del successivo: un solo lock li copriva tutti. | Server |
+| 9.3 | L'Ambiente si leggeva prima di riservare la Sessione: un cambio di Server nel mezzo lasciava passare il controllo di quello precedente. | Codice |
+| 9.4 | Una lettura dell'Object Explorer senza risposta tratteneva la Sessione, e ogni lettura successiva, senza limite. | Codice |
+
+Correzione: `ConnectionStore::open`, `SharedResults`, `QueryState::start`, `ExplorerState::read`.
+Test: `a_file_that_cannot_be_read_starts_empty_and_is_kept_when_something_is_saved`,
+`the_app_starts_with_a_connections_file_it_cannot_read`, `session-recovery.spec.ts`,
+`reading_one_result_set_does_not_hold_up_the_next`, `an_answer_that_never_comes_is_given_up_on`.

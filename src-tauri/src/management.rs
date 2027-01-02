@@ -1,5 +1,6 @@
 //! Administrative work uses separate Sessions and single-use, target-bound previews.
 use crate::explorer::{CommandResult, ExplorerState, message};
+use crate::microsoft::BridgeAction;
 use quervio_core::{
     management::{self, DataTable, Resource, ServerCapabilities},
     session::Session,
@@ -21,7 +22,7 @@ struct Pending {
 struct BridgePending {
     id: String,
     database: Option<String>,
-    action: String,
+    action: BridgeAction,
     arguments: serde_json::Value,
     connection: serde_json::Value,
     created: Instant,
@@ -48,7 +49,7 @@ pub(crate) fn expire_after<T: Send + 'static>(
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(lifetime).await;
         if let Some(previews) = previews.upgrade() {
-            let expired = previews.lock().unwrap().remove(&token);
+            let expired = previews.lock().expect("lock poisoned").remove(&token);
             drop(expired);
         }
     });
@@ -148,7 +149,7 @@ pub async fn management_prepare(
         script: script.clone(),
         expires_in_seconds: 300,
     };
-    let mut pending = state.pending.lock().unwrap();
+    let mut pending = state.pending.lock().expect("lock poisoned");
     pending.retain(|_, p| p.created.elapsed() < PREVIEW_LIFETIME);
     if pending.len() >= 16 {
         return Err("Close an existing operation preview before preparing another.".into());
@@ -167,8 +168,8 @@ pub async fn management_prepare(
 
 #[tauri::command]
 pub fn management_discard(state: State<'_, ManagementState>, token: String) {
-    state.pending.lock().unwrap().remove(&token);
-    state.bridge.lock().unwrap().remove(&token);
+    state.pending.lock().expect("lock poisoned").remove(&token);
+    state.bridge.lock().expect("lock poisoned").remove(&token);
 }
 
 #[tauri::command]
@@ -184,7 +185,7 @@ pub async fn management_apply(
     let mut pending = state
         .pending
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .remove(&token)
         .ok_or("The operation preview is missing or already used.")?;
     if pending.created.elapsed() >= PREVIEW_LIFETIME {
@@ -199,7 +200,7 @@ pub async fn management_apply(
     state
         .running
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .insert(token.clone(), cancel.clone());
     let mut messages = Vec::new();
     let result = pending
@@ -215,7 +216,7 @@ pub async fn management_apply(
         .await
         .map(|_| messages)
         .map_err(message);
-    state.running.lock().unwrap().remove(&token);
+    state.running.lock().expect("lock poisoned").remove(&token);
     let _ = pending.session.close().await;
     let _ = on_event.send(Progress {
         phase: if result.is_ok() {
@@ -237,7 +238,7 @@ pub async fn management_apply(
 
 #[tauri::command]
 pub fn management_cancel(state: State<'_, ManagementState>, token: String) -> CommandResult<()> {
-    let running = state.running.lock().unwrap();
+    let running = state.running.lock().expect("lock poisoned");
     if let Some(cancel) = running.get(&token) {
         cancel.cancel();
     }
@@ -246,7 +247,7 @@ pub fn management_cancel(state: State<'_, ManagementState>, token: String) -> Co
 
 #[tauri::command]
 pub async fn management_shutdown(state: State<'_, ManagementState>) -> CommandResult<()> {
-    for cancel in state.running.lock().unwrap().values() {
+    for cancel in state.running.lock().expect("lock poisoned").values() {
         cancel.cancel();
     }
     crate::processes::shutdown().await;
@@ -281,11 +282,11 @@ pub(crate) fn find_bridge(
     data_dir: &std::path::Path,
     resource_dir: &std::path::Path,
 ) -> Option<PathBuf> {
-    let mut paths = vec![];
-    if let Ok(bytes) = std::fs::read(data_dir.join("components/bridge.json")) {
-        if let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes) {
-            paths.push(path);
-        }
+    let mut paths: Vec<PathBuf> = vec![];
+    if let Ok(bytes) = std::fs::read(data_dir.join("components/bridge.json"))
+        && let Ok(path) = serde_json::from_slice(&bytes)
+    {
+        paths.push(path);
     }
     if let Some(path) = std::env::var_os("QUERVIO_MICROSOFT_BRIDGE") {
         paths.push(PathBuf::from(path));
@@ -339,7 +340,7 @@ pub fn management_dependencies(app: tauri::AppHandle) -> Vec<Dependency> {
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeRequest {
-    pub action: String,
+    pub action: BridgeAction,
     pub arguments: serde_json::Value,
     pub confirmed: bool,
 }
@@ -358,7 +359,7 @@ pub fn management_bridge_prepare(
     let snapshot = serde_json::to_value(&connection).map_err(message)?;
     let token = uuid::Uuid::new_v4().to_string();
     let result = serde_json::json!({"token":token,"server":connection.server,"database":database.clone().or(connection.default_database.clone()).unwrap_or("master".into()),"action":request.action});
-    let mut pending = state.bridge.lock().unwrap();
+    let mut pending = state.bridge.lock().expect("lock poisoned");
     pending.retain(|_, p| p.created.elapsed() < PREVIEW_LIFETIME);
     if pending.len() >= 16 {
         return Err("Too many pending Microsoft operations.".into());
@@ -379,6 +380,10 @@ pub fn management_bridge_prepare(
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a named argument of the page's call"
+)]
 pub async fn management_bridge(
     app: tauri::AppHandle,
     explorer: State<'_, ExplorerState>,
@@ -392,7 +397,7 @@ pub async fn management_bridge(
     let operation_id = preview_token
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    if crate::microsoft::is_write(&request.action) {
+    if request.action.is_write() {
         if !request.confirmed {
             return Err("The Microsoft operation was not confirmed.".into());
         }
@@ -401,7 +406,7 @@ pub async fn management_bridge(
         let pending = state
             .bridge
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .remove(&token)
             .ok_or("Microsoft preview expired or already used.")?;
         let snapshot = serde_json::to_value(explorer.connection(&id)?).map_err(message)?;
@@ -417,7 +422,7 @@ pub async fn management_bridge(
     }
     let cancel = quervio_core::execution::CancelToken::new();
     {
-        let mut running = state.running.lock().unwrap();
+        let mut running = state.running.lock().expect("lock poisoned");
         if running.contains_key(&operation_id) {
             return Err("This operation is already running.".into());
         }
@@ -425,7 +430,11 @@ pub async fn management_bridge(
     }
     let result =
         crate::microsoft::run(&app, &explorer, &id, database, request, on_event, cancel).await;
-    state.running.lock().unwrap().remove(&operation_id);
+    state
+        .running
+        .lock()
+        .expect("lock poisoned")
+        .remove(&operation_id);
     result
 }
 
@@ -449,10 +458,9 @@ pub async fn management_component_select(
         .app_data_dir()
         .map_err(message)?
         .join("components");
-    std::fs::create_dir_all(&dir).map_err(message)?;
-    std::fs::write(
-        dir.join(format!("{kind}.json")),
-        serde_json::to_vec(&path).map_err(message)?,
+    quervio_core::files::write_app_file(
+        &dir.join(format!("{kind}.json")),
+        &serde_json::to_vec(&path).map_err(message)?,
     )
     .map_err(message)?;
     if kind == "language" {

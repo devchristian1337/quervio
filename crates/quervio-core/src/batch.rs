@@ -4,6 +4,8 @@
 //! followed by a repeat count and a `--` comment. A `GO` inside a string,
 //! a quoted identifier or a block comment is just text.
 
+use crate::tsql::State;
+
 /// One Batch of a script, sent to the Server as a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
@@ -13,16 +15,6 @@ pub struct Batch {
     pub first_line: u32,
     /// How many times to run it (`GO 5`).
     pub repeat: u32,
-}
-
-/// Where the scanner is at the end of a line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
-    Code,
-    /// Inside `/* ... */`; T-SQL block comments nest.
-    BlockComment(u32),
-    /// Inside a literal or identifier closed by this character.
-    Quoted(char),
 }
 
 /// Splits `script` into Batches, dropping Batches that are only whitespace.
@@ -45,7 +37,7 @@ pub fn split(script: &str) -> Vec<Batch> {
             first_line = index;
         }
         current.push_str(line);
-        state = scan(line, state);
+        state = state.after(line);
     }
     push(&mut batches, &mut current, first_line, 1);
     batches
@@ -78,52 +70,6 @@ fn separator(line: &str) -> Option<u32> {
         (Some(count), None) if count.bytes().all(|b| b.is_ascii_digit()) => count.parse().ok(),
         _ => None,
     }
-}
-
-/// Advances the scanner over one line.
-fn scan(line: &str, mut state: State) -> State {
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        state = match state {
-            State::Code => match c {
-                '-' if chars.peek() == Some(&'-') => return State::Code,
-                '/' if chars.peek() == Some(&'*') => {
-                    chars.next();
-                    State::BlockComment(1)
-                }
-                '\'' => State::Quoted('\''),
-                '"' => State::Quoted('"'),
-                '[' => State::Quoted(']'),
-                _ => State::Code,
-            },
-            State::BlockComment(depth) => match c {
-                '/' if chars.peek() == Some(&'*') => {
-                    chars.next();
-                    State::BlockComment(depth + 1)
-                }
-                '*' if chars.peek() == Some(&'/') => {
-                    chars.next();
-                    if depth == 1 {
-                        State::Code
-                    } else {
-                        State::BlockComment(depth - 1)
-                    }
-                }
-                _ => state,
-            },
-            State::Quoted(close) if c == close => {
-                // A doubled closing character is an escaped one.
-                if chars.peek() == Some(&close) {
-                    chars.next();
-                    state
-                } else {
-                    State::Code
-                }
-            }
-            State::Quoted(_) => state,
-        };
-    }
-    state
 }
 
 /// Random scripts for the property tests of everything that reads `GO`.

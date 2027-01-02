@@ -171,6 +171,8 @@ mockIPC(async (cmd, args) => {
     // Copies, as IPC hands over: the page must not share the mock's objects.
     case "list_connections":
       return structuredClone(saved);
+    case "connections_unreadable":
+      return localStorage.getItem("quervio.mock.connectionsUnreadable");
     case "list_connection_groups":
       return [...new Set([...savedGroups, ...saved.flatMap((c) => c.group ? [c.group] : [])])];
     case "delete_connection": {

@@ -89,7 +89,7 @@ impl ResultSet {
                     header,
                     r#"<col min="{col}" max="{col}" width="{width}" customWidth="1"/>"#
                 )
-                .unwrap();
+                .expect("writing to a String cannot fail");
             }
             header.push_str("</cols>");
         }
@@ -101,7 +101,7 @@ impl ResultSet {
         push_row(&mut header, 1, &letters, self.columns(), names);
         zip.write(&Piece::deflate(&header)?)?;
         self.render_pieces(
-            &[0..self.row_count()],
+            std::slice::from_ref(&(0..self.row_count())),
             letters.len() * CELL_MARKUP,
             |row, stored, xml| {
                 let cells = (0..letters.len()).map(|column| stored.text(column));
@@ -117,7 +117,7 @@ impl ResultSet {
                 r#"<autoFilter ref="A1:{last}{}"/>"#,
                 self.row_count() + 1
             )
-            .unwrap();
+            .expect("writing to a String cannot fail");
         }
         end.push_str("</worksheet>");
         zip.write(&Piece::deflate(&end)?)?;
@@ -220,14 +220,15 @@ fn push_row<'a>(
                         r#"" s="{}"><v>{value}</v></c>"#,
                         18 + 2 * scale + stripe
                     )
-                    .unwrap();
+                    .expect("writing to a String cannot fail");
                     continue;
                 }
                 4 + stripe
             }
             (ColumnKind::Date, Some(value)) => {
                 if let Some((style, serial)) = values::temporal(value) {
-                    write!(xml, r#"" s="{}"><v>{serial}</v></c>"#, style + stripe).unwrap();
+                    write!(xml, r#"" s="{}"><v>{serial}</v></c>"#, style + stripe)
+                        .expect("writing to a String cannot fail");
                     continue;
                 }
                 6 + stripe
@@ -235,7 +236,7 @@ fn push_row<'a>(
             _ if header => 1,
             _ => 2 + stripe,
         };
-        write!(xml, r#"" s="{style}""#).unwrap();
+        write!(xml, r#"" s="{style}""#).expect("writing to a String cannot fail");
         match text {
             None => xml.push_str("/>"),
             Some(text) => {

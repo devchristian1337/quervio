@@ -98,23 +98,19 @@ impl SsmsConnection {
 /// .NET encrypts the password's UTF-16LE bytes; UTF-8 is the fallback.
 fn password_text(plain: &[u8]) -> String {
     let decode_utf16le = |bytes: &[u8]| -> Option<String> {
-        if bytes.len() % 2 != 0 {
+        let (pairs, []) = bytes.as_chunks::<2>() else {
             return None;
-        }
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
+        };
+        let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
         String::from_utf16(&units)
             .ok()
             .filter(|text| !text.chars().any(char::is_control))
     };
-    if !plain.contains(&0) {
-        if let Ok(text) = std::str::from_utf8(plain)
-            && !text.chars().any(char::is_control)
-        {
-            return text.to_string();
-        }
+    if !plain.contains(&0)
+        && let Ok(text) = std::str::from_utf8(plain)
+        && !text.chars().any(char::is_control)
+    {
+        return text.to_string();
     }
     if let Some(text) = decode_utf16le(plain) {
         return text;
@@ -373,7 +369,7 @@ fn connection_string(text: &str) -> Vec<(String, String)> {
                         val.push(c);
                     }
                 }
-                while let Some(c) = chars.next() {
+                for c in chars.by_ref() {
                     if c == ';' {
                         break;
                     }
@@ -382,7 +378,7 @@ fn connection_string(text: &str) -> Vec<(String, String)> {
             }
             _ => {
                 let mut val = String::new();
-                while let Some(c) = chars.next() {
+                for c in chars.by_ref() {
                     if c == ';' {
                         break;
                     }
@@ -530,7 +526,7 @@ fn merge(
         (&a.groups, a.name.to_lowercase()).cmp(&(&b.groups, b.name.to_lowercase()))
     });
     let mut logins: HashSet<_> = registered.iter().map(identity).collect();
-    history.sort_by(|a, b| b.last_used.cmp(&a.last_used));
+    history.sort_by_key(|connection| std::cmp::Reverse(connection.last_used));
     history.retain(|connection| logins.insert(identity(connection)));
     registered.extend(history);
     registered

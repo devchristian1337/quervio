@@ -83,11 +83,21 @@ pub enum Resource {
     Live { session_id: u32 },
 }
 
+/// The SQL Server a query is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Engine {
+    /// 16 for SQL Server 2022.
+    pub major: u32,
+    /// Azure SQL Database, which lacks what belongs to a whole instance.
+    pub azure: bool,
+}
+
 /// One row: the server and the current database as they are now, for the
 /// Activity Monitor's cards. CPU is the resource pools' current use; batch
 /// requests are cumulative, so the page turns two samples into a rate.
 /// Azure SQL Database shows neither the host's memory nor its volumes.
-fn health_sql(major: u32, azure: bool) -> String {
+fn health_sql(engine: Engine) -> String {
+    let Engine { major, azure } = engine;
     let host = if azure {
         "NULL AS cpu_count,NULL AS max_workers_count,NULL AS active_workers,NULL AS started_at,NULL AS total_physical_memory_kb,NULL AS available_physical_memory_kb,NULL AS physical_memory_in_use_kb,NULL AS volume_bytes,NULL AS volume_used_percent"
     } else {
@@ -123,9 +133,10 @@ FROM sys.databases d{host_from}{log_from} WHERE d.database_id=DB_ID()"
 }
 
 impl Resource {
-    pub fn sql(&self, major: u32, azure: bool) -> String {
+    pub fn sql(&self, engine: Engine) -> String {
+        let Engine { major, azure } = engine;
         match self {
-            Self::Health => health_sql(major, azure),
+            Self::Health => health_sql(engine),
             Self::ObjectProperties{object_id}=>format!("SELECT s.name AS [schema],o.name,o.type_desc,m.definition,m.is_schema_bound,(SELECT COUNT(*) FROM sys.indexes i WHERE i.object_id=o.object_id AND i.index_id>0) AS index_count FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id LEFT JOIN sys.sql_modules m ON m.object_id=o.object_id WHERE o.object_id={object_id} UNION ALL SELECT NULL,t.name,N'SQL_TRIGGER',m.definition,m.is_schema_bound,0 FROM sys.triggers t LEFT JOIN sys.sql_modules m ON m.object_id=t.object_id WHERE t.parent_class=0 AND t.object_id={object_id}"),
             Self::EffectivePermissions{server}=>format!("SELECT entity_name,subentity_name,permission_name FROM sys.fn_my_permissions(NULL,'{}') ORDER BY permission_name",if *server{"SERVER"}else{"DATABASE"}),
             Self::QueryStoreHistory{query_id,minutes}=>format!("SELECT p.plan_id,i.start_time,i.end_time,SUM(rs.count_executions) AS executions,SUM(rs.avg_duration*rs.count_executions)/NULLIF(SUM(rs.count_executions),0) AS avg_duration_us,SUM(rs.avg_cpu_time*rs.count_executions)/NULLIF(SUM(rs.count_executions),0) AS avg_cpu_us FROM sys.query_store_plan p JOIN sys.query_store_runtime_stats rs ON rs.plan_id=p.plan_id JOIN sys.query_store_runtime_stats_interval i ON i.runtime_stats_interval_id=rs.runtime_stats_interval_id WHERE p.query_id={query_id} AND i.end_time>DATEADD(minute,-{},SYSDATETIMEOFFSET()) GROUP BY p.plan_id,i.start_time,i.end_time ORDER BY i.start_time,p.plan_id",minutes.clamp(&1,&525600)),
@@ -246,24 +257,22 @@ pub async fn capabilities(session: &mut Session) -> Result<ServerCapabilities> {
         admin || azure,
     );
     add("alwaysEncrypted", major_version >= 13 || azure, true);
-    if major_version >= 13 || azure {
-        if let Ok(state) = session
+    if (major_version >= 13 || azure)
+        && let Ok(state) = session
             .query_table(
                 "SELECT actual_state_desc FROM sys.database_query_store_options",
                 1,
             )
             .await
-        {
-            if state.rows.first().and_then(|r| r[0].as_deref()) == Some("OFF") {
-                features.insert(
-                    "queryStore".into(),
-                    Feature {
-                        state: "disabled",
-                        reason: "Query Store is disabled for this database.".into(),
-                    },
-                );
-            }
-        }
+        && state.rows.first().and_then(|r| r[0].as_deref()) == Some("OFF")
+    {
+        features.insert(
+            "queryStore".into(),
+            Feature {
+                state: "disabled",
+                reason: "Query Store is disabled for this database.".into(),
+            },
+        );
     }
     Ok(ServerCapabilities {
         version,
@@ -287,7 +296,9 @@ pub async fn read(session: &mut Session, resource: Resource) -> Result<DataTable
         .query_table("SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)", 1)
         .await?;
     let azure = engine.rows.first().and_then(|r| r[0].as_deref()) == Some("5");
-    session.query_table(&resource.sql(major, azure), 1000).await
+    session
+        .query_table(&resource.sql(Engine { major, azure }), 1000)
+        .await
 }
 
 pub fn qualified(schema: &str, name: &str) -> String {
@@ -297,6 +308,12 @@ pub fn qualified(schema: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SQL_2022: Engine = Engine {
+        major: 16,
+        azure: false,
+    };
+
     #[test]
     fn untrusted_paths_and_names_are_literals() {
         assert_eq!(literal("a'b"), "N'a''b'");
@@ -304,21 +321,21 @@ mod tests {
             Resource::EventData {
                 name: "x';DROP TABLE x;--".into()
             }
-            .sql(16, false)
+            .sql(SQL_2022)
             .contains("N'x'';DROP TABLE x;--'")
         );
         assert!(
             Resource::BackupHeader {
                 path: "https://store/x.bak".into()
             }
-            .sql(16, false)
+            .sql(SQL_2022)
             .starts_with("RESTORE HEADERONLY FROM URL=")
         );
         assert!(
             Resource::BackupHeader {
                 path: "HTTPS://store/x.bak".into()
             }
-            .sql(16, false)
+            .sql(SQL_2022)
             .starts_with("RESTORE HEADERONLY FROM URL=")
         );
     }
@@ -326,12 +343,15 @@ mod tests {
     fn live_2014_uses_profiles_instead_of_2016_dmf() {
         assert!(
             Resource::Live { session_id: 52 }
-                .sql(12, false)
+                .sql(Engine {
+                    major: 12,
+                    azure: false
+                })
                 .contains("sys.dm_exec_query_profiles")
         );
         assert!(
             Resource::Live { session_id: 52 }
-                .sql(16, false)
+                .sql(SQL_2022)
                 .contains("sys.dm_exec_query_statistics_xml(52)")
         );
     }

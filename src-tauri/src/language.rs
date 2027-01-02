@@ -30,6 +30,42 @@ use tokio::{
 
 type DynWrite = Box<dyn AsyncWrite + Send + Unpin>;
 
+/// What the editor asks about a tab's document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LanguageMethod {
+    Completion,
+    Signature,
+    Hover,
+    /// Only gives the service the current text.
+    Sync,
+}
+
+impl LanguageMethod {
+    /// The service's name for it; none when the text is all there is to send.
+    fn rpc(self) -> Option<&'static str> {
+        match self {
+            Self::Completion => Some("textDocument/completion"),
+            Self::Signature => Some("textDocument/signatureHelp"),
+            Self::Hover => Some("textDocument/hover"),
+            Self::Sync => None,
+        }
+    }
+}
+
+/// A request about the document of tab `tab_id`, bound to `database` of the
+/// Saved Connection `id`.
+struct LanguageRequest {
+    tab_id: String,
+    id: String,
+    database: String,
+    text: String,
+    line: u32,
+    character: u32,
+    method: LanguageMethod,
+    metadata_revision: u64,
+}
+
 /// Held only to find or start the service: each tab then waits on its own
 /// document alone, so one tab connecting (up to 20 s) never holds up another.
 #[derive(Default)]
@@ -48,16 +84,19 @@ impl LanguageState {
         &self,
         client: &Arc<Client>,
         explorer: &ExplorerState,
-        tab_id: &str,
-        id: &str,
-        database: &str,
-        text: String,
-        line: u32,
-        character: u32,
-        method: &str,
-        rpc: &str,
-        metadata_revision: u64,
+        request: LanguageRequest,
     ) -> CommandResult<Value> {
+        let LanguageRequest {
+            tab_id,
+            id,
+            database,
+            text,
+            line,
+            character,
+            method,
+            metadata_revision,
+        } = request;
+        let id = id.as_str();
         let uri = format!("file:///quervio/{tab_id}.sql");
         let document = client.document(&uri);
         let mut document = document.lock().await;
@@ -88,9 +127,9 @@ impl LanguageState {
                 document.context = Some(context);
             }
             client.sync(&mut document, &uri, text).await?;
-            if method == "sync" {
+            let Some(rpc) = method.rpc() else {
                 return Ok(json!({"result":null}));
-            }
+            };
             let result = client
                 .request(
                     rpc,
@@ -150,7 +189,11 @@ struct PendingGuard<'a> {
 
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
-        self.shared.lock().unwrap().pending.remove(&self.id);
+        self.shared
+            .lock()
+            .expect("lock poisoned")
+            .pending
+            .remove(&self.id);
     }
 }
 
@@ -246,10 +289,10 @@ async fn read_message<R: AsyncBufRead + Unpin>(output: &mut R) -> Option<Value> 
         if line.trim().is_empty() {
             break;
         }
-        if let Some((key, value)) = line.split_once(':') {
-            if key.eq_ignore_ascii_case("content-length") {
-                length = value.trim().parse::<usize>().ok();
-            }
+        if let Some((key, value)) = line.split_once(':')
+            && key.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
         }
     }
     let length = length.filter(|l| *l <= 32 * 1024 * 1024)?;
@@ -283,21 +326,21 @@ async fn read_loop<R: AsyncBufRead + Unpin>(
                 }
             }
             Some("connection/complete" | "textDocument/intelliSenseReady") => {
-                shared.lock().unwrap().events.push(value);
+                shared.lock().expect("lock poisoned").events.push(value);
                 changed.notify_waiters();
             }
             Some(_) => {}
             None => {
                 let waiter = value["id"]
                     .as_u64()
-                    .and_then(|id| shared.lock().unwrap().pending.remove(&id));
+                    .and_then(|id| shared.lock().expect("lock poisoned").pending.remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(value);
                 }
             }
         }
     }
-    let mut shared = shared.lock().unwrap();
+    let mut shared = shared.lock().expect("lock poisoned");
     shared.stopped = true;
     // Dropping the senders wakes every request still waiting.
     shared.pending.clear();
@@ -373,7 +416,7 @@ impl Client {
         Self::from_io(Some((registration, child)), stdin, output, on_diagnostics).await
     }
     fn is_stopped(&self) -> bool {
-        self.shared.lock().unwrap().stopped
+        self.shared.lock().expect("lock poisoned").stopped
     }
     fn next_seq(&self) -> u64 {
         self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
@@ -382,13 +425,19 @@ impl Client {
     fn document(&self, uri: &str) -> Arc<tokio::sync::Mutex<Document>> {
         self.documents
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .entry(uri.to_owned())
             .or_default()
             .clone()
     }
     async fn close_document(&self, uri: &str) {
-        let Some(document_arc) = self.documents.lock().unwrap().get(uri).cloned() else {
+        let Some(document_arc) = self
+            .documents
+            .lock()
+            .expect("lock poisoned")
+            .get(uri)
+            .cloned()
+        else {
             return;
         };
         let mut document = document_arc.lock().await;
@@ -412,7 +461,7 @@ impl Client {
         // Remove the map entry only when no other task holds a clone of this Arc,
         // preserving per-URI serialization for queued requests.
         {
-            let mut docs = self.documents.lock().unwrap();
+            let mut docs = self.documents.lock().expect("lock poisoned");
             if docs.get(uri).is_some_and(|entry| {
                 Arc::ptr_eq(entry, &document_arc) && Arc::strong_count(entry) == 2
             }) {
@@ -432,7 +481,7 @@ impl Client {
         let id = self.next_seq();
         let (sender, receiver) = oneshot::channel();
         {
-            let mut shared = self.shared.lock().unwrap();
+            let mut shared = self.shared.lock().expect("lock poisoned");
             if shared.stopped {
                 return Err(ServiceError::Fatal("SQL Tools Service stopped.".into()));
             }
@@ -468,7 +517,7 @@ impl Client {
             tokio::pin!(notified);
             notified.as_mut().enable();
             {
-                let mut shared = self.shared.lock().unwrap();
+                let mut shared = self.shared.lock().expect("lock poisoned");
                 if let Some(index) = shared
                     .events
                     .iter()
@@ -548,13 +597,17 @@ impl Client {
     fn forget_events(&self, uri: &str) {
         self.shared
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .events
             .retain(|e| e["params"]["ownerUri"] != uri);
     }
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a named argument of the page's call"
+)]
 pub async fn language_request(
     app: tauri::AppHandle,
     explorer: State<'_, ExplorerState>,
@@ -565,16 +618,9 @@ pub async fn language_request(
     text: String,
     line: u32,
     character: u32,
-    method: String,
+    method: LanguageMethod,
     metadata_revision: u64,
 ) -> CommandResult<Value> {
-    let rpc = match method.as_str() {
-        "completion" => "textDocument/completion",
-        "signature" => "textDocument/signatureHelp",
-        "hover" => "textDocument/hover",
-        "sync" => "textDocument/hover",
-        _ => return Err("Unsupported language request.".into()),
-    };
     // Held only to find or start the service; the path is read only to start it.
     let client = {
         let mut slot = state.client.lock().await;
@@ -612,15 +658,16 @@ pub async fn language_request(
         .run_request(
             &client,
             &explorer,
-            &tab_id,
-            &id,
-            &database,
-            text,
-            line,
-            character,
-            &method,
-            rpc,
-            metadata_revision,
+            LanguageRequest {
+                tab_id,
+                id,
+                database,
+                text,
+                line,
+                character,
+                method,
+                metadata_revision,
+            },
         )
         .await
 }
@@ -898,7 +945,7 @@ mod tests {
     #[tokio::test]
     async fn per_tab_error_preserves_shared_client_and_reset_clears_it() {
         let dir = std::env::temp_dir().join(format!("quervio-lang-test-{}", uuid::Uuid::new_v4()));
-        let explorer = ExplorerState::open(&dir, &dir).unwrap();
+        let explorer = ExplorerState::open(&dir, &dir);
         let state = LanguageState::default();
         let (client, _) = spawn_mock_client(false, false).await;
         *state.client.lock().await = Some(client.clone());
@@ -908,15 +955,16 @@ mod tests {
             .run_request(
                 &client,
                 &explorer,
-                "tab-bad",
-                "missing-conn",
-                "master",
-                "SELECT 1".into(),
-                0,
-                0,
-                "hover",
-                "textDocument/hover",
-                1,
+                LanguageRequest {
+                    tab_id: "tab-bad".into(),
+                    id: "missing-conn".into(),
+                    database: "master".into(),
+                    text: "SELECT 1".into(),
+                    line: 0,
+                    character: 0,
+                    method: LanguageMethod::Hover,
+                    metadata_revision: 1,
+                },
             )
             .await
             .unwrap_err();

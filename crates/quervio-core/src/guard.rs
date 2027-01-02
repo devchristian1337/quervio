@@ -13,6 +13,7 @@
 use serde::Serialize;
 
 use crate::batch;
+use crate::tsql;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,103 +91,47 @@ impl Token {
 /// Splits T-SQL into tokens; `None` when a string, quoted name or block
 /// comment never ends.
 fn lex(text: &str) -> Option<Vec<Token>> {
-    let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut line = 0u32;
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        match c {
-            '\n' => {
-                line += 1;
-                i += 1;
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let start = at;
+        if let Some(skipped) = tsql::skip(text, at) {
+            if !skipped.closed {
+                return None;
             }
-            c if c.is_whitespace() => i += 1,
-            '-' if chars.get(i + 1) == Some(&'-') => {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
-            }
-            '/' if chars.get(i + 1) == Some(&'*') => {
-                let mut depth = 0;
-                loop {
-                    match (chars.get(i), chars.get(i + 1)) {
-                        (Some('/'), Some('*')) => {
-                            depth += 1;
-                            i += 2;
-                        }
-                        (Some('*'), Some('/')) => {
-                            depth -= 1;
-                            i += 2;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        (Some('\n'), _) => {
-                            line += 1;
-                            i += 1;
-                        }
-                        (Some(_), _) => i += 1,
-                        (None, _) => return None,
-                    }
-                }
-            }
-            '\'' | '"' | '[' => {
-                let close = if c == '[' { ']' } else { c };
-                let start = i;
-                let start_line = line;
-                i += 1;
-                loop {
-                    match chars.get(i) {
-                        None => return None,
-                        Some(&ch) if ch == close => {
-                            // A doubled closing character is an escaped one.
-                            if chars.get(i + 1) == Some(&close) {
-                                i += 2;
-                            } else {
-                                i += 1;
-                                break;
-                            }
-                        }
-                        Some('\n') => {
-                            line += 1;
-                            i += 1;
-                        }
-                        Some(_) => i += 1,
-                    }
-                }
-                if c != '\'' {
-                    let text: String = chars[start..i].iter().collect();
-                    tokens.push(Token {
-                        kind: Kind::Quoted(text.clone()),
-                        text,
-                        line: start_line,
-                    });
-                }
-                // String literals carry no structure we need.
-            }
-            c if c.is_alphanumeric() || matches!(c, '_' | '@' | '#' | '$') => {
-                let start = i;
-                while i < chars.len()
-                    && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '@' | '#' | '$'))
-                {
-                    i += 1;
-                }
-                let word: String = chars[start..i].iter().collect();
+            at = skipped.end;
+            let written = &text[start..at];
+            // Comments and string literals carry no structure we need.
+            if matches!(c, '"' | '[') {
                 tokens.push(Token {
-                    kind: Kind::Word(word.to_uppercase()),
-                    text: word,
+                    kind: Kind::Quoted(written.to_string()),
+                    text: written.to_string(),
                     line,
                 });
             }
-            c => {
-                tokens.push(Token {
-                    kind: Kind::Symbol(c),
-                    text: c.to_string(),
-                    line,
-                });
-                i += 1;
-            }
+            line += written.matches('\n').count() as u32;
+        } else if c.is_whitespace() {
+            line += u32::from(c == '\n');
+            at += c.len_utf8();
+        } else if tsql::is_name_char(c) {
+            let rest = &text[at..];
+            let word = &rest[..rest
+                .find(|c: char| !tsql::is_name_char(c))
+                .unwrap_or(rest.len())];
+            tokens.push(Token {
+                kind: Kind::Word(word.to_uppercase()),
+                text: word.to_string(),
+                line,
+            });
+            at += word.len();
+        } else {
+            tokens.push(Token {
+                kind: Kind::Symbol(c),
+                text: c.to_string(),
+                line,
+            });
+            at += c.len_utf8();
         }
     }
     Some(tokens)
@@ -679,11 +624,18 @@ fn alter_table_end(tokens: &[Token], from: usize) -> usize {
                 None => true,
             },
             "ALTER" => next_word == Some("COLUMN"),
-            "SET" => next.is_some_and(|t| t.is_symbol('(')),
+            // SET (...) is an option; ON DELETE SET NULL is part of a foreign key.
+            "SET" => {
+                next.is_some_and(|t| t.is_symbol('('))
+                    || tokens[at - 1].is_word("DELETE")
+                    || tokens[at - 1].is_word("UPDATE")
+            }
             "WITH" => {
                 matches!(next_word, Some("CHECK" | "NOCHECK"))
                     || next.is_some_and(|t| t.is_symbol('('))
             }
+            // What a foreign key does, as in ON DELETE CASCADE.
+            "DELETE" | "UPDATE" => tokens[at - 1].is_word("ON"),
             _ => false,
         };
         if !belongs {
@@ -855,6 +807,38 @@ mod tests {
             kinds("ALTER TABLE #t DROP COLUMN x\nSET NOCOUNT ON\nDELETE FROM dbo.Log").len(),
             1
         );
+    }
+
+    #[test]
+    fn the_actions_of_a_foreign_key_are_not_statements() {
+        let key = "ADD CONSTRAINT fk FOREIGN KEY (x) REFERENCES dbo.B(x)";
+        for actions in [
+            "ON DELETE CASCADE",
+            "ON UPDATE NO ACTION",
+            "ON DELETE SET NULL ON UPDATE CASCADE",
+            "ON UPDATE SET DEFAULT ON DELETE SET NULL",
+        ] {
+            assert_eq!(
+                kinds(&format!("ALTER TABLE dbo.A {key} {actions}")),
+                [(AlterTable, "dbo.A".into(), 1)],
+                "{actions}"
+            );
+            // The statements after it are still looked at.
+            assert_eq!(
+                kinds(&format!(
+                    "ALTER TABLE #a {key} {actions}\nSET NOCOUNT ON\nDELETE FROM dbo.Log"
+                )),
+                [(DeleteWithoutWhere, "dbo.Log".into(), 3)],
+                "{actions}"
+            );
+            assert_eq!(
+                kinds(&format!(
+                    "ALTER TABLE #a {key} {actions}\nUPDATE dbo.T SET x = 1"
+                )),
+                [(UpdateWithoutWhere, "dbo.T".into(), 2)],
+                "{actions}"
+            );
+        }
     }
 
     #[test]

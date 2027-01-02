@@ -151,11 +151,48 @@ pub struct Settled {
     pub lost: bool,
 }
 
+/// How `Session::end_transactions` ends them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionEnd {
+    Commit,
+    RollBack,
+}
+
 /// How often streaming Result Sets report their row count.
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Rows decoded before they are added to the Result Set under one lock.
 const CHUNK_ROWS: usize = 256;
+
+/// What every Batch of an Execution works with.
+struct Run<'a, E> {
+    cancel: &'a CancelToken,
+    results: &'a SharedResults,
+    limits: ResultLimits,
+    emit: E,
+}
+
+impl<E: FnMut(ExecutionEvent)> Run<'_, E> {
+    fn report_cancelled(&mut self) {
+        (self.emit)(message(self.cancel.message(), self.cancel.is_timed_out()));
+    }
+}
+
+/// How a Batch ended.
+enum BatchEnd {
+    Succeeded,
+    /// An error of the Server: the next Batch runs all the same.
+    Failed,
+    /// Nothing after it runs.
+    Stopped(Outcome),
+}
+
+/// How the rows of a Result Set ended.
+enum RowsEnd {
+    Complete,
+    /// The Server had more than `ResultLimits::max_rows`.
+    Limited,
+}
 
 impl Session {
     /// Runs `script`, whose first line is line `base_line` (zero-based) of the
@@ -170,10 +207,13 @@ impl Session {
         limits: ResultLimits,
         emit: impl FnMut(ExecutionEvent),
     ) -> Outcome {
-        self.execute_append(script, base_line, cancel, results, limits, false, emit)
+        results.clear();
+        self.execute_append(script, base_line, cancel, results, limits, emit)
             .await
     }
 
+    /// [`Self::execute`] that adds its Result Sets to those already in
+    /// `results`, for the steps of one SQLCMD script.
     pub async fn execute_append(
         &mut self,
         script: &str,
@@ -181,242 +221,229 @@ impl Session {
         cancel: &CancelToken,
         results: &SharedResults,
         limits: ResultLimits,
-        append: bool,
-        mut emit: impl FnMut(ExecutionEvent),
+        emit: impl FnMut(ExecutionEvent),
     ) -> Outcome {
         let started = Instant::now();
-        if !append {
-            results.write().unwrap().clear();
-        }
         let mut outcome = Outcome::Succeeded;
-        let mut result_sets = results.read().unwrap().len();
+        let mut run = Run {
+            cancel,
+            results,
+            limits,
+            emit,
+        };
 
         'batches: for (index, batch) in batch::split(script).iter().enumerate() {
             if cancel.is_cancelled() {
                 outcome = Outcome::Cancelled;
-                emit(message(cancel.message(), cancel.message() == TIMED_OUT));
+                run.report_cancelled();
                 break;
             }
-            let line_offset = base_line + batch.first_line;
+            let first_line = base_line + batch.first_line;
             for _ in 0..batch.repeat {
-                emit(ExecutionEvent::BatchStarted {
+                (run.emit)(ExecutionEvent::BatchStarted {
                     batch: index,
-                    first_line: line_offset,
+                    first_line,
                 });
-                let options = ExecuteOptions {
-                    cancel: Some(&cancel.handle),
-                    on_error: BatchErrorMode::Continue,
-                    ..Default::default()
-                };
-                let mut step = self.client.execute(batch.text.clone(), options).await;
-                loop {
-                    // The driver buffers INFO apart from errors. For a failed
-                    // statement they usually follow the error ("The statement
-                    // has been terminated."), so drain them after it.
-                    if !matches!(step, Err(DriverError::SqlServerError { .. })) {
-                        self.drain_messages(&mut emit);
+                match self.run_batch(&batch.text, first_line, &mut run).await {
+                    BatchEnd::Succeeded => {}
+                    BatchEnd::Failed => outcome = Outcome::Failed,
+                    BatchEnd::Stopped(stopped) => {
+                        outcome = stopped;
+                        break 'batches;
                     }
-                    match step {
-                        Ok(StatementResult::End) => break,
-                        Ok(StatementResult::NoRows { rows_affected }) => {
-                            if let Some(count) = rows_affected {
-                                emit(ExecutionEvent::RowsAffected { count });
-                            }
-                        }
-                        Ok(StatementResult::Rows) => {
-                            let is_plan = is_plan_result(
-                                self.client
-                                    .get_metadata()
-                                    .iter()
-                                    .map(|c| c.column_name.as_str()),
-                            );
-                            if is_plan {
-                                loop {
-                                    match self.client.next_row().await {
-                                        Ok(Some(row)) => {
-                                            for value in row {
-                                                let mut xml = String::new();
-                                                if crate::format::write_value(&value, &mut xml)
-                                                    .is_some()
-                                                {
-                                                    emit(ExecutionEvent::Plan { xml });
-                                                }
-                                            }
-                                        }
-                                        Ok(None) => break,
-                                        Err(error) => {
-                                            step = Err(error);
-                                            break;
-                                        }
-                                    }
-                                }
-                                if step.is_err() {
-                                    continue;
-                                }
-                                step = self.client.advance().await;
-                                continue;
-                            }
-                            let columns: Vec<_> = self
-                                .client
-                                .get_metadata()
-                                .iter()
-                                .map(|column| ResultColumn {
-                                    name: column.column_name.clone(),
-                                    kind: column_kind(column.data_type),
-                                })
-                                .collect();
-                            let width = columns.len();
-                            let mut chunk = RowChunk::new(width, limits.max_cell_bytes);
-                            results
-                                .write()
-                                .unwrap()
-                                .push(StoredResultSet::new(columns.clone()));
-                            emit(ExecutionEvent::ResultSetStarted {
-                                index: result_sets,
-                                columns,
-                            });
-                            let mut rows = 0u64;
-                            let mut limited = false;
-                            let mut last_progress = Instant::now();
-                            let read = if limits.max_rows == 0 {
-                                let mut next = RowChunk::new(width, limits.max_cell_bytes);
-                                match self.client.next_row_into(&mut next).await {
-                                    Ok(true) => {
-                                        limited = true;
-                                        Ok(())
-                                    }
-                                    Ok(false) => Ok(()),
-                                    Err(error) => Err(error),
-                                }
-                            } else {
-                                loop {
-                                    // Decodes straight into display text: no row of
-                                    // ColumnValues, no String per cell.
-                                    match self.client.next_row_into(&mut chunk).await {
-                                        Ok(true) => {
-                                            rows += 1;
-                                            if rows as usize >= limits.max_rows {
-                                                // Exactly max_rows rows is a complete result:
-                                                // stop only when the Server has another row.
-                                                let mut next =
-                                                    RowChunk::new(width, limits.max_cell_bytes);
-                                                match self.client.next_row_into(&mut next).await {
-                                                    Ok(true) => {
-                                                        limited = true;
-                                                        break Ok(());
-                                                    }
-                                                    Ok(false) => break Ok(()),
-                                                    Err(error) => break Err(error),
-                                                }
-                                            }
-                                            let progress = rows.is_multiple_of(1024)
-                                                && last_progress.elapsed() >= PROGRESS_EVERY;
-                                            // The grid may read up to the reported count,
-                                            // so the rows go in before it is reported.
-                                            if progress || chunk.rows() >= CHUNK_ROWS {
-                                                results.write().unwrap()[result_sets]
-                                                    .append(&mut chunk);
-                                            }
-                                            if progress {
-                                                last_progress = Instant::now();
-                                                emit(ExecutionEvent::ResultSetRows {
-                                                    index: result_sets,
-                                                    rows,
-                                                });
-                                            }
-                                        }
-                                        Ok(false) => break Ok(()),
-                                        Err(error) => break Err(error),
-                                    }
-                                }
-                            };
-                            chunk.discard_partial_row();
-                            results.write().unwrap()[result_sets].append(&mut chunk);
-                            if limited {
-                                // Stop the Server too: reading on would only be thrown away.
-                                let _ = self.client.cancel_query(0).await;
-                                emit(ExecutionEvent::ResultSetFinished {
-                                    index: result_sets,
-                                    rows,
-                                });
-                                emit(message(
-                                    &format!(
-                                        "Stopped at the limit of {} rows per result set; the rest of the query was cancelled.",
-                                        limits.max_rows
-                                    ),
-                                    true,
-                                ));
-                                outcome = Outcome::Cancelled;
-                                break 'batches;
-                            }
-                            emit(ExecutionEvent::ResultSetFinished {
-                                index: result_sets,
-                                rows,
-                            });
-                            emit(ExecutionEvent::RowsAffected { count: rows });
-                            result_sets += 1;
-                            if let Err(error) = read {
-                                // An error inside a row set is handled like any other.
-                                step = Err(error);
-                                continue;
-                            }
-                        }
-                        Err(DriverError::OperationCancelledError(_)) => {
-                            let _ = self.client.close_query().await;
-                            self.drain_messages(&mut emit);
-                            emit(message(cancel.message(), cancel.message() == TIMED_OUT));
-                            outcome = Outcome::Cancelled;
-                            break 'batches;
-                        }
-                        Err(DriverError::SqlServerError { diagnostics }) => {
-                            outcome = Outcome::Failed;
-                            for error in diagnostics.errors {
-                                let line = error.line_number.and_then(|l| u32::try_from(l).ok());
-                                let editor_line = line.map(|l| l + line_offset);
-                                emit(ExecutionEvent::Message {
-                                    text: error.message,
-                                    is_error: true,
-                                    header: Some(format!(
-                                        "Msg {}, Level {}, State {}, Line {}",
-                                        error.number,
-                                        error.class,
-                                        error.state,
-                                        editor_line.unwrap_or(0)
-                                    )),
-                                    line: editor_line,
-                                });
-                            }
-                            self.drain_messages(&mut emit);
-                            if !self.client.has_open_batch() {
-                                break;
-                            }
-                        }
-                        Err(other) => {
-                            // Transport or protocol failure: nothing after it can run.
-                            let _ = self.client.close_query().await;
-                            emit(message(&other.to_string(), true));
-                            outcome = Outcome::Failed;
-                            break 'batches;
-                        }
-                    }
-                    step = self.client.advance().await;
                 }
             }
         }
 
         let settled = self.settle().await;
-        emit(ExecutionEvent::Finished {
+        (run.emit)(ExecutionEvent::Finished {
             outcome,
             elapsed_ms: started.elapsed().as_millis() as u64,
             database: self.client.database().to_string(),
             open_transactions: settled.open_transactions,
         });
         if settled.lost {
-            emit(ExecutionEvent::SessionClosed {
+            (run.emit)(ExecutionEvent::SessionClosed {
                 reason: SESSION_LOST.into(),
             });
         }
         outcome
+    }
+
+    /// Runs one Batch, whose first line is `first_line` of the editor.
+    async fn run_batch(
+        &mut self,
+        text: &str,
+        first_line: u32,
+        run: &mut Run<'_, impl FnMut(ExecutionEvent)>,
+    ) -> BatchEnd {
+        let mut end = BatchEnd::Succeeded;
+        let options = ExecuteOptions {
+            cancel: Some(&run.cancel.handle),
+            on_error: BatchErrorMode::Continue,
+            ..Default::default()
+        };
+        let mut step = self.client.execute(text.to_string(), options).await;
+        loop {
+            // The driver buffers INFO apart from errors. For a failed
+            // statement they usually follow the error ("The statement
+            // has been terminated."), so drain them after it.
+            if !matches!(step, Err(DriverError::SqlServerError { .. })) {
+                self.drain_messages(&mut run.emit);
+            }
+            match step {
+                Ok(StatementResult::End) => return end,
+                Ok(StatementResult::NoRows { rows_affected }) => {
+                    if let Some(count) = rows_affected {
+                        (run.emit)(ExecutionEvent::RowsAffected { count });
+                    }
+                }
+                Ok(StatementResult::Rows) => {
+                    let names = self.client.get_metadata().iter();
+                    let read = if is_plan_result(names.map(|column| column.column_name.as_str())) {
+                        self.read_plan(&mut run.emit).await
+                    } else {
+                        self.read_rows(run).await
+                    };
+                    match read {
+                        Ok(RowsEnd::Complete) => {}
+                        Ok(RowsEnd::Limited) => return BatchEnd::Stopped(Outcome::Cancelled),
+                        Err(error) => {
+                            // An error inside a row set is handled like any other.
+                            step = Err(error);
+                            continue;
+                        }
+                    }
+                }
+                Err(DriverError::OperationCancelledError(_)) => {
+                    let _ = self.client.close_query().await;
+                    self.drain_messages(&mut run.emit);
+                    run.report_cancelled();
+                    return BatchEnd::Stopped(Outcome::Cancelled);
+                }
+                Err(DriverError::SqlServerError { diagnostics }) => {
+                    end = BatchEnd::Failed;
+                    for error in diagnostics.errors {
+                        let line = error.line_number.and_then(|line| u32::try_from(line).ok());
+                        let editor_line = line.map(|line| line + first_line);
+                        (run.emit)(ExecutionEvent::Message {
+                            text: error.message,
+                            is_error: true,
+                            header: Some(format!(
+                                "Msg {}, Level {}, State {}, Line {}",
+                                error.number,
+                                error.class,
+                                error.state,
+                                editor_line.unwrap_or(0)
+                            )),
+                            line: editor_line,
+                        });
+                    }
+                    self.drain_messages(&mut run.emit);
+                    if !self.client.has_open_batch() {
+                        return end;
+                    }
+                }
+                Err(other) => {
+                    // Transport or protocol failure: nothing after it can run.
+                    let _ = self.client.close_query().await;
+                    (run.emit)(message(&other.to_string(), true));
+                    return BatchEnd::Stopped(Outcome::Failed);
+                }
+            }
+            step = self.client.advance().await;
+        }
+    }
+
+    /// Reports the plans of a Showplan result set, which the grid does not show.
+    async fn read_plan(
+        &mut self,
+        emit: &mut impl FnMut(ExecutionEvent),
+    ) -> Result<RowsEnd, DriverError> {
+        while let Some(row) = self.client.next_row().await? {
+            for value in row {
+                let mut xml = String::new();
+                if crate::format::write_value(&value, &mut xml).is_some() {
+                    emit(ExecutionEvent::Plan { xml });
+                }
+            }
+        }
+        Ok(RowsEnd::Complete)
+    }
+
+    /// Streams one result set into a new Result Set, up to the row limit.
+    async fn read_rows(
+        &mut self,
+        run: &mut Run<'_, impl FnMut(ExecutionEvent)>,
+    ) -> Result<RowsEnd, DriverError> {
+        let limits = run.limits;
+        let columns: Vec<_> = self
+            .client
+            .get_metadata()
+            .iter()
+            .map(|column| ResultColumn {
+                name: column.column_name.clone(),
+                kind: column_kind(column.data_type),
+            })
+            .collect();
+        let width = columns.len();
+        let index = run.results.len();
+        let set = run.results.push(StoredResultSet::new(columns.clone()));
+        (run.emit)(ExecutionEvent::ResultSetStarted { index, columns });
+
+        let mut chunk = RowChunk::new(width, limits.max_cell_bytes);
+        let mut rows = 0u64;
+        let mut last_progress = Instant::now();
+        let read = loop {
+            if rows as usize >= limits.max_rows {
+                // Exactly max_rows rows is a complete result: stop only when
+                // the Server has another row.
+                let mut next = RowChunk::new(width, limits.max_cell_bytes);
+                break match self.client.next_row_into(&mut next).await {
+                    Ok(true) => Ok(RowsEnd::Limited),
+                    Ok(false) => Ok(RowsEnd::Complete),
+                    Err(error) => Err(error),
+                };
+            }
+            // Decodes straight into display text: no row of ColumnValues, no
+            // String per cell.
+            match self.client.next_row_into(&mut chunk).await {
+                Ok(true) => rows += 1,
+                Ok(false) => break Ok(RowsEnd::Complete),
+                Err(error) => break Err(error),
+            }
+            let progress = rows.is_multiple_of(1024) && last_progress.elapsed() >= PROGRESS_EVERY;
+            // The grid may read up to the reported count, so the rows go in
+            // before it is reported.
+            if progress || chunk.rows() >= CHUNK_ROWS {
+                set.write().expect("lock poisoned").append(&mut chunk);
+            }
+            if progress {
+                last_progress = Instant::now();
+                (run.emit)(ExecutionEvent::ResultSetRows { index, rows });
+            }
+        };
+        chunk.discard_partial_row();
+        set.write().expect("lock poisoned").append(&mut chunk);
+
+        let limited = matches!(read, Ok(RowsEnd::Limited));
+        if limited {
+            // Stop the Server too: reading on would only be thrown away.
+            let _ = self.client.cancel_query(0).await;
+        }
+        (run.emit)(ExecutionEvent::ResultSetFinished { index, rows });
+        (run.emit)(if limited {
+            message(
+                &format!(
+                    "Stopped at the limit of {} rows per result set; the rest of the query was cancelled.",
+                    limits.max_rows
+                ),
+                true,
+            )
+        } else {
+            ExecutionEvent::RowsAffected { count: rows }
+        });
+        read
     }
 
     /// Severity 11+ arrives as an error; these are PRINT and RAISERROR <= 10.
@@ -483,11 +510,10 @@ impl Session {
     /// Commits or rolls back every open transaction of this Session, nested
     /// ones included, and returns how many remain (0 unless the Server
     /// refused).
-    pub async fn end_transactions(&mut self, commit: bool) -> crate::Result<i64> {
-        let end = if commit {
-            "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION;"
-        } else {
-            "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"
+    pub async fn end_transactions(&mut self, how: TransactionEnd) -> crate::Result<i64> {
+        let end = match how {
+            TransactionEnd::Commit => "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION;",
+            TransactionEnd::RollBack => "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;",
         };
         self.query(end).await?;
         if let Some(remaining) = self.count_transactions().await? {

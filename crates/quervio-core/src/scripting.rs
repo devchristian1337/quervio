@@ -9,6 +9,7 @@ use mssql_tds::datatypes::column_values::ColumnValues;
 use crate::catalog::{SqlType, quote_name};
 use crate::error::{Error, Result};
 use crate::session::{Session, flag, int, optional_text, text};
+use crate::tsql;
 
 /// `[schema].[name]` of an Object.
 async fn qualified_name(session: &mut Session, db: &str, object_id: i64) -> Result<String> {
@@ -75,13 +76,37 @@ pub async fn module_definition(
     }
 }
 
+/// The SET options a Module was created with, which its script must set again.
+pub async fn module_options(
+    session: &mut Session,
+    database: &str,
+    object_id: i64,
+) -> Result<String> {
+    let db = quote_name(database);
+    let rows = session
+        .query(&format!(
+            "SELECT uses_ansi_nulls, uses_quoted_identifier FROM {db}.sys.sql_modules WHERE object_id = {object_id}"
+        ))
+        .await?;
+    let row = rows.first().ok_or(Error::ObjectNotFound(object_id))?;
+    let state = |column: usize| match row.get(column) {
+        Some(ColumnValues::Bit(false)) => "OFF",
+        _ => "ON",
+    };
+    Ok(format!(
+        "SET ANSI_NULLS {};\nGO\nSET QUOTED_IDENTIFIER {};\nGO\n",
+        state(0),
+        state(1)
+    ))
+}
+
 /// Turns a Module's `CREATE` into `ALTER`, for Modify. `CREATE OR ALTER`
 /// and anything unexpected are returned unchanged.
 pub fn as_alter(definition: &str) -> String {
     let start = skip_comments(definition);
     let rest = &definition[start..];
     let word = |s: &str| {
-        s.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '@' | '#' | '$')))
+        s.split(|c: char| !tsql::is_name_char(c))
             .next()
             .unwrap_or("")
             .to_string()
@@ -99,39 +124,15 @@ pub fn as_alter(definition: &str) -> String {
 
 /// Byte offset of the first character that is not whitespace, a UTF-8 BOM, or a comment.
 fn skip_comments(text: &str) -> usize {
-    let mut i = 0;
+    let blank = |c: char| c.is_whitespace() || c == '\u{feff}';
+    let mut at = 0;
     loop {
-        while let Some(c) = text[i..].chars().next() {
-            if c.is_whitespace() || c == '\u{feff}' {
-                i += c.len_utf8();
-            } else {
-                break;
-            }
+        at = text.len() - text[at..].trim_start_matches(blank).len();
+        let rest = &text[at..];
+        if !rest.starts_with("--") && !rest.starts_with("/*") {
+            return at;
         }
-        if text[i..].starts_with("--") {
-            match text[i..].find('\n') {
-                Some(nl) => i += nl + 1,
-                None => return text.len(),
-            }
-        } else if text[i..].starts_with("/*") {
-            let mut depth = 0u32;
-            while i < text.len() {
-                if text[i..].starts_with("/*") {
-                    depth += 1;
-                    i += 2;
-                } else if text[i..].starts_with("*/") {
-                    depth -= 1;
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    i += text[i..].chars().next().map_or(1, char::len_utf8);
-                }
-            }
-        } else {
-            return i;
-        }
+        at = tsql::skip(text, at).map_or(text.len(), |comment| comment.end);
     }
 }
 
@@ -173,7 +174,7 @@ pub async fn create_table(session: &mut Session, database: &str, object_id: i64)
     for row in &columns {
         let mut line = format!("    {} ", quote_name(&text(row, 0)?));
         if let Some(expression) = optional_text(row, 10)? {
-            write!(line, "AS {expression}").unwrap();
+            write!(line, "AS {expression}").expect("writing to a String cannot fail");
             if flag(row, 11)? {
                 line.push_str(" PERSISTED");
             }
@@ -186,9 +187,10 @@ pub async fn create_table(session: &mut Session, database: &str, object_id: i64)
                 precision: int(row, 3)?,
                 scale: int(row, 4)?,
             };
-            write!(line, "{column_type}").unwrap();
+            write!(line, "{column_type}").expect("writing to a String cannot fail");
             if let (Some(seed), Some(increment)) = (optional_int(row, 6)?, optional_int(row, 7)?) {
-                write!(line, " IDENTITY({seed}, {increment})").unwrap();
+                write!(line, " IDENTITY({seed}, {increment})")
+                    .expect("writing to a String cannot fail");
             }
             line.push_str(if flag(row, 5)? { " NULL" } else { " NOT NULL" });
             if let (Some(default_name), Some(definition)) =
@@ -199,7 +201,7 @@ pub async fn create_table(session: &mut Session, database: &str, object_id: i64)
                     " CONSTRAINT {} DEFAULT {definition}",
                     quote_name(&default_name)
                 )
-                .unwrap();
+                .expect("writing to a String cannot fail");
             }
         }
         lines.push(line);
@@ -288,7 +290,8 @@ pub async fn create_table(session: &mut Session, database: &str, object_id: i64)
         for (clause, column) in [("ON DELETE", 5), ("ON UPDATE", 6)] {
             let action = text(row, column)?;
             if action != "NO_ACTION" {
-                write!(line, " {clause} {}", action.replace('_', " ")).unwrap();
+                write!(line, " {clause} {}", action.replace('_', " "))
+                    .expect("writing to a String cannot fail");
             }
         }
         lines.push(line);

@@ -23,6 +23,8 @@ interface ToastOptions {
   description?: ReactNode;
   /** One button in the toast, such as Undo after a reset. */
   action?: { label: string; onClick: () => void };
+  /** Stays until closed: for what the user must not miss. */
+  sticky?: boolean;
 }
 
 // Success toasts close after two seconds, too soon to reach their button.
@@ -35,6 +37,7 @@ const show = (type: ToastType) => (title: string, options: ToastOptions = {}) =>
     action: options.action,
     type,
     ...(options.action && { duration: ACTION_DURATION }),
+    ...(options.sticky && { duration: Infinity }),
   });
 
 /** Shows a notification: toast.success, toast.error, toast.warning or toast.info. */

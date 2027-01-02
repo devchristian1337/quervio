@@ -1,6 +1,8 @@
 //! Times Format Document as scripts grow:
 //! `cargo run --release -p quervio-core --example bench_format`.
 
+#![expect(clippy::unwrap_used, reason = "a benchmark ends at the first error")]
+
 use std::time::Instant;
 
 use quervio_core::sql_format::{Indent, Style, format_batch};

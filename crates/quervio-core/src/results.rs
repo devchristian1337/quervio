@@ -24,9 +24,45 @@ use uuid::Uuid;
 
 use crate::format::{write_hex, write_text, write_value};
 
+/// A Result Set that an Execution writes while the grid reads it.
+pub type SharedResultSet = Arc<RwLock<ResultSet>>;
+
 /// The Result Sets of a Query Tab's latest Execution, shared between the
-/// Execution writing them and the grid reading them.
-pub type SharedResults = Arc<RwLock<Vec<ResultSet>>>;
+/// Execution writing them and the grid reading them. Each has its own lock, and
+/// the list is held only to find one: a copy, an export or a sort of a finished
+/// Result Set never holds up the one still streaming.
+#[derive(Debug, Clone, Default)]
+pub struct SharedResults(Arc<RwLock<Vec<SharedResultSet>>>);
+
+impl SharedResults {
+    pub fn len(&self) -> usize {
+        self.0.read().expect("lock poisoned").len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The Result Set at `index`, in the order the Server sent them.
+    pub fn get(&self, index: usize) -> Option<SharedResultSet> {
+        self.0.read().expect("lock poisoned").get(index).cloned()
+    }
+
+    /// Adds `set` after the others and returns it, to be filled.
+    pub fn push(&self, set: ResultSet) -> SharedResultSet {
+        let set = Arc::new(RwLock::new(set));
+        self.0
+            .write()
+            .expect("lock poisoned")
+            .push(Arc::clone(&set));
+        set
+    }
+
+    /// Lets go of every Result Set; whoever is reading one finishes on it.
+    pub fn clear(&self) {
+        self.0.write().expect("lock poisoned").clear();
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct ResultLimits {
@@ -69,6 +105,20 @@ pub enum ColumnKind {
 pub enum SortDirection {
     Ascending,
     Descending,
+}
+
+/// Which way a search goes from where it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchDirection {
+    Forwards,
+    Backwards,
+}
+
+/// Whether a copy starts with the column names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Headers {
+    Omitted,
+    Included,
 }
 
 /// One cell's text, or NULL.
@@ -188,7 +238,7 @@ impl ResultSet {
         header.push_str("\r\n");
         out.write_all(header.as_bytes())?;
         self.render_rows(
-            &[0..self.row_count()],
+            std::slice::from_ref(&(0..self.row_count())),
             |row, piece| {
                 for column in 0..self.columns.len() {
                     if column > 0 {
@@ -539,7 +589,7 @@ impl ResultSet {
         &self,
         query: &str,
         after: Option<[usize; 2]>,
-        backwards: bool,
+        direction: SearchDirection,
     ) -> Option<[usize; 2]> {
         let width = self.columns.len();
         let cells = self.rows * width;
@@ -557,13 +607,13 @@ impl ResultSet {
             contains_folded(text, &needle)
         };
         let nearby = FIND_NEARBY_ROWS * width;
-        let split = match backwards {
-            true => anchor.unwrap_or(cells),
-            false => anchor.map_or(0, |index| index + 1),
+        let split = match direction {
+            SearchDirection::Backwards => anchor.unwrap_or(cells),
+            SearchDirection::Forwards => anchor.map_or(0, |index| index + 1),
         };
-        let found = match backwards {
-            true => (split.saturating_sub(nearby)..split).rev().find(matches),
-            false => (split..cells.min(split + nearby)).find(matches),
+        let found = match direction {
+            SearchDirection::Backwards => (split.saturating_sub(nearby)..split).rev().find(matches),
+            SearchDirection::Forwards => (split..cells.min(split + nearby)).find(matches),
         };
         let index = match found {
             Some(index) => index,
@@ -578,7 +628,7 @@ impl ResultSet {
                             (row * width).max(cells.start)..((row + 1) * width).min(cells.end)
                         })
                 };
-                if backwards {
+                if direction == SearchDirection::Backwards {
                     let last = |cells| {
                         in_matching_row(cells)
                             .rev()
@@ -650,7 +700,7 @@ impl ResultSet {
     }
 
     /// Tab-separated text of a block of cells, as SSMS copies it.
-    pub fn copy_text(&self, rows: Range<usize>, columns: Range<usize>, headers: bool) -> String {
+    pub fn copy_text(&self, rows: Range<usize>, columns: Range<usize>, headers: Headers) -> String {
         self.selection(&[rows], &[columns]).copy_text(headers)
     }
 
@@ -724,12 +774,12 @@ impl ResultSelection<'_> {
         self.columns.iter().flat_map(|range| range.clone())
     }
 
-    pub fn copy_text(&self, headers: bool) -> String {
+    pub fn copy_text(&self, headers: Headers) -> String {
         let mut out = String::new();
         if self.columns.is_empty() {
             return out;
         }
-        if headers {
+        if headers == Headers::Included {
             let names: Vec<_> = self
                 .columns()
                 .map(|column| self.set.columns[column].name.as_str())
@@ -1355,6 +1405,10 @@ impl BitSet {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "a selection is a list of ranges, often of one"
+)]
 mod tests {
     use mssql_tds::datatypes::sql_string::SqlString;
     use proptest::collection::vec;
@@ -1363,6 +1417,29 @@ mod tests {
     use proptest::sample::select;
 
     use super::*;
+
+    #[test]
+    fn a_reader_of_one_result_set_does_not_hold_up_the_others() {
+        let results = SharedResults::default();
+        let column = || {
+            vec![ResultColumn {
+                name: "A".into(),
+                kind: ColumnKind::Text,
+            }]
+        };
+        let first = results.push(ResultSet::new(column()));
+        let exporting = first.read().expect("lock poisoned");
+        // The Execution goes on meanwhile: another Result Set, and its rows.
+        let second = results.push(ResultSet::new(column()));
+        let mut streaming = second.try_write().expect("only the first is being read");
+        streaming.push_row(&[ColumnValues::Int(1)], 100);
+        drop(streaming);
+        assert_eq!(results.len(), 2);
+        // A new Execution's clear leaves the reader on its own rows.
+        results.clear();
+        assert!(results.is_empty() && results.get(0).is_none());
+        assert_eq!(exporting.columns().len(), 1);
+    }
 
     fn set() -> ResultSet {
         let mut set = ResultSet::new(vec![
@@ -1539,11 +1616,14 @@ mod tests {
                         .iter()
                         .rfind(|&&hit| at.is_none_or(|at| hit < at))
                         .or(hits.last());
-                    for (backwards, expected) in [(false, next), (true, previous)] {
+                    for (direction, expected) in [
+                        (SearchDirection::Forwards, next),
+                        (SearchDirection::Backwards, previous),
+                    ] {
                         assert_eq!(
-                            set.find_cell(query, after, backwards),
+                            set.find_cell(query, after, direction),
                             expected.map(|hit| [hit % width, hit / width]),
-                            "{query:?} after {after:?}, backwards: {backwards}, sorted: {by:?}",
+                            "{query:?} after {after:?}, {direction:?}, sorted: {by:?}",
                         );
                     }
                 }
@@ -1603,7 +1683,7 @@ mod tests {
         let text: String = rows()
             .map(|row| cells(row, "NULL", str::to_string).join("\t") + "\r\n")
             .collect();
-        assert!(set.selection(&ranges, &[0..9]).copy_text(false) == text);
+        assert!(set.selection(&ranges, &[0..9]).copy_text(Headers::Omitted) == text);
 
         let markdown: String = rows()
             .map(|row| format!("| {} |\n", cells(row, "NULL", markdown_cell).join(" | ")))
@@ -1807,10 +1887,13 @@ mod tests {
     #[test]
     fn copies_like_ssms() {
         assert_eq!(
-            set().copy_text(0..2, 0..2, true),
+            set().copy_text(0..2, 0..2, Headers::Included),
             "Id\tName\r\n1\tRossi\r\n2\tNULL\r\n"
         );
-        assert_eq!(set().copy_text(2..9, 1..2, false), "Bianchi, \"Gino\"\r\n");
+        assert_eq!(
+            set().copy_text(2..9, 1..2, Headers::Omitted),
+            "Bianchi, \"Gino\"\r\n"
+        );
     }
 
     #[test]
@@ -1836,8 +1919,11 @@ mod tests {
         }
         let selected = data.selection(&[0..1, 2..3], &[0..1, 2..3]);
         assert_eq!((selected.row_count(), selected.column_count()), (2, 2));
-        assert_eq!(selected.copy_text(false), "1\t3\r\n7\t9\r\n");
-        assert_eq!(selected.copy_text(true), "A\tC\r\n1\t3\r\n7\t9\r\n");
+        assert_eq!(selected.copy_text(Headers::Omitted), "1\t3\r\n7\t9\r\n");
+        assert_eq!(
+            selected.copy_text(Headers::Included),
+            "A\tC\r\n1\t3\r\n7\t9\r\n"
+        );
         assert_eq!(
             selected.markdown(),
             "| A | C |\n|---|---|\n| 1 | 3 |\n| 7 | 9 |\n"
@@ -1846,7 +1932,7 @@ mod tests {
         data.sort(Some((0, SortDirection::Descending)));
         assert_eq!(
             data.selection(&[0..1, 2..3], &[0..1, 2..3])
-                .copy_text(false),
+                .copy_text(Headers::Omitted),
             "7\t9\r\n1\t3\r\n"
         );
     }
@@ -1858,11 +1944,14 @@ mod tests {
         let selected = data.selection(&[2..99, 0..1, 0..1, reversed, 9..10], &[1..99, 0..1, 1..2]);
         assert_eq!((selected.row_count(), selected.column_count()), (2, 2));
         assert_eq!(
-            selected.copy_text(true),
+            selected.copy_text(Headers::Included),
             "Id\tName\r\n1\tRossi\r\n3\tBianchi, \"Gino\"\r\n"
         );
-        assert_eq!(data.selection(&[], &[0..2]).copy_text(false), "");
-        assert_eq!(data.selection(&[0..3], &[]).copy_text(true), "");
+        assert_eq!(data.selection(&[], &[0..2]).copy_text(Headers::Omitted), "");
+        assert_eq!(
+            data.selection(&[0..3], &[]).copy_text(Headers::Included),
+            ""
+        );
         assert_eq!(data.selection(&[0..3], &[]).markdown(), "");
     }
 
@@ -1882,7 +1971,7 @@ mod tests {
         data.sort(Some((0, direction)));
         (0..values.len())
             .map(|row| {
-                data.copy_text(row..row + 1, 0..1, false)
+                data.copy_text(row..row + 1, 0..1, Headers::Omitted)
                     .trim_end()
                     .to_string()
             })
@@ -1956,7 +2045,7 @@ mod tests {
         }
         data.sort(Some((0, SortDirection::Ascending)));
         assert_eq!(
-            data.copy_text(0..4, 0..1, false),
+            data.copy_text(0..4, 0..1, Headers::Omitted),
             "2024-01-01 10:00:00.0000000 +02:00\r\n2024-01-01 08:00:00.1000000 +00:00\r\n2023-12-31 23:30:00.5000000 -09:00\r\n2024-01-01 09:00:00.0000000 +00:00\r\n"
         );
         assert_eq!(offset_instant("2024-01-01 10:00:00"), None);
@@ -2004,14 +2093,32 @@ mod tests {
             ],
             100,
         );
-        assert_eq!(set.find_cell("rossi", None, false), Some([1, 0]));
-        assert_eq!(set.find_cell("Rossi", Some([1, 0]), true), Some([1, 3]));
-        assert_eq!(set.find_cell("Rossi", Some([1, 3]), false), Some([1, 0]));
-        assert_eq!(set.find_cell("null", None, false), Some([1, 1]));
-        assert_eq!(set.find_cell("absent", None, false), None);
-        assert_eq!(set.find_cell("", None, false), None);
+        assert_eq!(
+            set.find_cell("rossi", None, SearchDirection::Forwards),
+            Some([1, 0])
+        );
+        assert_eq!(
+            set.find_cell("Rossi", Some([1, 0]), SearchDirection::Backwards),
+            Some([1, 3])
+        );
+        assert_eq!(
+            set.find_cell("Rossi", Some([1, 3]), SearchDirection::Forwards),
+            Some([1, 0])
+        );
+        assert_eq!(
+            set.find_cell("null", None, SearchDirection::Forwards),
+            Some([1, 1])
+        );
+        assert_eq!(
+            set.find_cell("absent", None, SearchDirection::Forwards),
+            None
+        );
+        assert_eq!(set.find_cell("", None, SearchDirection::Forwards), None);
         set.sort(Some((0, SortDirection::Descending)));
-        assert_eq!(set.find_cell("café", None, false), Some([1, 0]));
+        assert_eq!(
+            set.find_cell("café", None, SearchDirection::Forwards),
+            Some([1, 0])
+        );
     }
 
     #[test]
@@ -2047,7 +2154,7 @@ mod tests {
         set.sort(Some((1, SortDirection::Descending)));
         assert_eq!(names(&set).last(), Some(&None));
         // Copies follow what is shown.
-        assert_eq!(set.copy_text(0..1, 1..2, false), "Rossi\r\n");
+        assert_eq!(set.copy_text(0..1, 1..2, Headers::Omitted), "Rossi\r\n");
         // None goes back to the Server's order.
         set.sort(None);
         assert_eq!(set.cell(0, 1).unwrap().text.as_deref(), Some("Rossi"));

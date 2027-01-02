@@ -75,7 +75,7 @@ pub async fn update_check(state: State<'_, UpdateState>) -> CommandResult<Update
         (&pending, &available),
         (Some(asset), Some(version)) if &asset.Version == version
     );
-    *state.found.lock().unwrap() = found;
+    *state.found.lock().expect("lock poisoned") = found;
     Ok(UpdateStatus {
         installed: true,
         current: Some(current),
@@ -95,7 +95,7 @@ pub async fn update_download(
     let info = state
         .found
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .clone()
         .ok_or("There is no update to download.")?;
     let (sender, receiver) = std::sync::mpsc::channel::<i16>();
@@ -121,7 +121,7 @@ pub async fn update_apply(app: AppHandle, state: State<'_, UpdateState>) -> Comm
     let info = state
         .found
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .clone()
         .ok_or("There is no update to install.")?;
     // The bridge and SQL Tools Service run from the install folder: their

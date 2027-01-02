@@ -64,3 +64,15 @@ test("warns on autosave failure and retries without losing editor text", async (
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator(".monaco-editor .view-lines")).toContainText("recover this SQL");
 });
+
+test("the app starts and says so when the saved connections cannot be read", async ({ page }) => {
+  await page.goto("/?mock");
+  await expect(page.getByText("Your saved connections could not be read")).toHaveCount(0);
+  await page.evaluate(() => localStorage.setItem("quervio.mock.connectionsUnreadable", "corrupt JSON: EOF while parsing"));
+  await page.reload();
+  await expect(page.getByText("Your saved connections could not be read")).toBeVisible();
+  await expect(page.getByText(/corrupt JSON: EOF while parsing\. .*connections\.json\.bak/)).toBeVisible();
+  // Longer than other notifications last: it stays until the user closes it.
+  await page.waitForTimeout(7000);
+  await expect(page.getByText("Your saved connections could not be read")).toBeVisible();
+});

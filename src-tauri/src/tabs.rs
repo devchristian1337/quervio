@@ -1,9 +1,10 @@
 //! Durable query-tab snapshots. The caller holds one mutex across load/save.
+use crate::explorer::message;
+use quervio_core::files::write_app_file;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -55,13 +56,13 @@ impl TabSnapshots {
                     // Upgrade an existing tabs.json even when its text has not
                     // changed since the app learned to keep a backup.
                     if !matches!(read(&self.backup), Ok(Some(_))) {
-                        atomic_write(&self.backup, previous.as_bytes())?;
+                        write_app_file(&self.backup, previous.as_bytes()).map_err(message)?;
                     }
                     return Ok(());
                 }
                 // Only rotate a validated snapshot; never replace the last good
                 // backup with the damaged primary after a recovery.
-                atomic_write(&self.backup, previous.as_bytes())?;
+                write_app_file(&self.backup, previous.as_bytes()).map_err(message)?;
             }
             // A primary that is not UTF-8 is damaged like invalid JSON: replace
             // it, keeping the backup, instead of failing every later save.
@@ -76,11 +77,11 @@ impl TabSnapshots {
             _ => {
                 if !matches!(read(&self.backup), Ok(Some(_))) {
                     // Seed the backup on the first save as well.
-                    atomic_write(&self.backup, snapshot.as_bytes())?;
+                    write_app_file(&self.backup, snapshot.as_bytes()).map_err(message)?;
                 }
             }
         }
-        atomic_write(&self.path, snapshot.as_bytes())
+        write_app_file(&self.path, snapshot.as_bytes()).map_err(message)
     }
 }
 
@@ -129,29 +130,6 @@ fn validate(text: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    // Separate temporary files for primary and backup. A process killed during
-    // write leaves the previously committed file intact.
-    let temporary = path.with_file_name(format!(
-        "{}.tmp",
-        path.file_name().unwrap().to_string_lossy()
-    ));
-    let written = (|| -> Result<(), String> {
-        let mut file = fs::File::create(&temporary).map_err(|e| e.to_string())?;
-        file.write_all(bytes).map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        drop(file);
-        fs::rename(&temporary, path).map_err(|e| e.to_string())
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
 }
 
 #[cfg(test)]
@@ -232,13 +210,18 @@ mod tests {
             fs::write(&store.path, bad).unwrap();
             assert!(store.load().unwrap().recovered);
         }
-        // Deterministic I/O failure, including when tests run as root/admin.
-        fs::create_dir(dir.join("tabs.json.tmp")).unwrap();
+        // Deterministic I/O failure, including when tests run as root/admin: a
+        // backup that cannot be replaced stops the save before the primary.
+        fs::write(&store.path, &first).unwrap();
+        fs::remove_file(&store.backup).unwrap();
+        fs::create_dir(&store.backup).unwrap();
         assert!(store.save(&snapshot("SELECT 2;")).is_err());
         assert_eq!(
             store.load().unwrap().snapshot.as_deref(),
             Some(first.as_str())
         );
+        fs::remove_dir(&store.backup).unwrap();
+        fs::write(&store.path, "broken").unwrap();
         fs::write(&store.backup, "broken too").unwrap();
         assert!(store.load().is_err());
         fs::remove_dir_all(dir).unwrap();

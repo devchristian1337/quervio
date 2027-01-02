@@ -2,6 +2,8 @@
 //! (QUERVIO_TEST_* or `.env`). Reads only; creates nothing on the Server:
 //! `cargo run --release -p quervio-core --example bench_server`.
 
+#![expect(clippy::unwrap_used, reason = "a benchmark ends at the first error")]
+
 use std::time::Instant;
 
 use quervio_core::execution::CancelToken;
@@ -27,11 +29,9 @@ async fn run(session: &mut Session, name: &str, runs: usize, script: &str) {
             .execute(script, 0, &CancelToken::new(), &results, limits, |_| {})
             .await;
         times.push(started.elapsed().as_secs_f64() * 1000.0);
-        rows = results
-            .read()
-            .unwrap()
-            .iter()
-            .map(|set| set.row_count())
+        rows = (0..results.len())
+            .filter_map(|set| results.get(set))
+            .map(|set| set.read().unwrap().row_count())
             .sum();
     }
     report(&format!("{name} ({rows} rows)"), times);

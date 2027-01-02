@@ -3,24 +3,30 @@
 //! Sessions of Query Tabs.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use quervio_core::catalog::{self, CatalogItem, ObjectFolder, TableFolder};
 use quervio_core::connection::{Authentication, ConnectionStore, Environment, SavedConnection};
+use quervio_core::scripting;
 use quervio_core::secrets::{SecretStore, platform_store};
 use quervio_core::session::{ServerInfo, Session};
 use quervio_core::ssms::{self, SsmsConnection};
 use serde::Deserialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 const APPLICATION_NAME: &str = "Quervio - Object Explorer";
+
+/// How long the tree waits for one answer. Catalog queries take milliseconds,
+/// a few seconds on a busy server with tens of thousands of Objects.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 type SharedSession = Arc<tokio::sync::Mutex<Session>>;
 
 pub struct ExplorerState {
-    data_dir: std::path::PathBuf,
-    resource_dir: std::path::PathBuf,
+    data_dir: PathBuf,
+    resource_dir: PathBuf,
     token: tokio::sync::Mutex<Option<(String, u64)>>,
     connections: Mutex<ConnectionStore>,
     secrets: Box<dyn SecretStore>,
@@ -37,7 +43,7 @@ pub struct ExplorerState {
 
 impl ExplorerState {
     pub(crate) fn connection_from_server(&self, server: &str) -> CommandResult<SavedConnection> {
-        let store = self.connections.lock().unwrap();
+        let store = self.connections.lock().expect("lock poisoned");
         store
             .list()
             .iter()
@@ -65,25 +71,25 @@ impl ExplorerState {
             })
             .ok_or_else(|| "Save a connection before SQLCMD :connect.".into())
     }
-    pub fn open(data_dir: &Path, resource_dir: &Path) -> quervio_core::Result<Self> {
-        Ok(Self {
+    pub fn open(data_dir: &Path, resource_dir: &Path) -> Self {
+        Self {
             data_dir: data_dir.to_path_buf(),
             resource_dir: resource_dir.to_path_buf(),
             token: tokio::sync::Mutex::new(None),
-            connections: Mutex::new(ConnectionStore::open(data_dir.join("connections.json"))?),
+            connections: Mutex::new(ConnectionStore::open(data_dir.join("connections.json"))),
             secrets: platform_store(data_dir),
             credentials: Mutex::new(()),
             sessions: tokio::sync::Mutex::new(HashMap::new()),
             revisions: Mutex::new(HashMap::new()),
             tabs: Mutex::new(crate::tabs::TabSnapshots::new(data_dir)),
-        })
+        }
     }
 
     pub(crate) fn connection(&self, id: &str) -> CommandResult<SavedConnection> {
         Ok(self
             .connections
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .get(id)
             .map_err(message)?
             .clone())
@@ -112,7 +118,7 @@ impl ExplorerState {
             let saved = self
                 .connections
                 .lock()
-                .unwrap()
+                .expect("lock poisoned")
                 .get(&connection.id)
                 .ok()
                 .cloned();
@@ -129,10 +135,10 @@ impl ExplorerState {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(message)?
             .as_secs();
-        if let Some((token, expires)) = cached.as_ref() {
-            if *expires > now + 120 {
-                return Ok(Some(token.clone()));
-            }
+        if let Some((token, expires)) = cached.as_ref()
+            && *expires > now + 120
+        {
+            return Ok(Some(token.clone()));
         }
         let (token, expires) =
             crate::microsoft::access_token(&self.data_dir, &self.resource_dir).await?;
@@ -156,7 +162,7 @@ impl ExplorerState {
         let previous = self
             .connections
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .get(&connection.id)
             .ok()
             .cloned();
@@ -185,7 +191,12 @@ impl ExplorerState {
                 let _ = self.secrets.set(id, password);
             }
         };
-        let saved = match self.connections.lock().unwrap().save(connection) {
+        let saved = match self
+            .connections
+            .lock()
+            .expect("lock poisoned")
+            .save(connection)
+        {
             Ok(saved) => saved,
             Err(error) => {
                 if let Some(previous) = &previous {
@@ -199,7 +210,7 @@ impl ExplorerState {
         };
         if let Err(error) = self.secrets.set(&saved.id, &password) {
             let undone = {
-                let mut store = self.connections.lock().unwrap();
+                let mut store = self.connections.lock().expect("lock poisoned");
                 match &previous {
                     Some(previous) => store.save(previous.clone()).map(|_| ()),
                     None => store.remove(&saved.id),
@@ -224,7 +235,7 @@ impl ExplorerState {
     async fn remove_connection(&self, id: &str) -> CommandResult<()> {
         let forgotten = {
             let _paired = self.credentials.lock().unwrap_or_else(|e| e.into_inner());
-            let mut store = self.connections.lock().unwrap();
+            let mut store = self.connections.lock().expect("lock poisoned");
             let had_password = store
                 .get(id)
                 .is_ok_and(|c| matches!(c.authentication, Authentication::Sql { .. }));
@@ -252,7 +263,12 @@ impl ExplorerState {
     }
 
     fn revision(&self, id: &str) -> u64 {
-        self.revisions.lock().unwrap().get(id).copied().unwrap_or(0)
+        self.revisions
+            .lock()
+            .expect("lock poisoned")
+            .get(id)
+            .copied()
+            .unwrap_or(0)
     }
 
     async fn connect(&self, id: &str) -> CommandResult<(SharedSession, ServerInfo)> {
@@ -278,12 +294,51 @@ impl ExplorerState {
         Ok((session, info))
     }
 
+    /// Reads something of the Server of connection `id`, connecting first if
+    /// needed. A Server that does not answer in time loses its Session, which
+    /// is still in the middle of that answer: the next read connects again.
+    async fn read<T>(
+        &self,
+        id: &str,
+        work: impl AsyncFnOnce(&mut Session) -> quervio_core::Result<T>,
+    ) -> CommandResult<T> {
+        let shared = self.session(id).await?;
+        let mut session = shared.lock().await;
+        // Disconnected, or given up on, while waiting for an earlier read.
+        if !self.holds(id, &shared).await {
+            return Err("The connection was closed. Refresh to connect again.".into());
+        }
+        if let Some(read) = within(READ_TIMEOUT, work(&mut session)).await {
+            return read.map_err(message);
+        }
+        let mut sessions = self.sessions.lock().await;
+        if sessions
+            .get(id)
+            .is_some_and(|held| Arc::ptr_eq(held, &shared))
+        {
+            sessions.remove(id);
+        }
+        Err(format!(
+            "The server did not answer in {} seconds. Refresh to try again.",
+            READ_TIMEOUT.as_secs()
+        ))
+    }
+
+    /// Whether `session` is still the one of connection `id`.
+    async fn holds(&self, id: &str, session: &SharedSession) -> bool {
+        self.sessions
+            .lock()
+            .await
+            .get(id)
+            .is_some_and(|held| Arc::ptr_eq(held, session))
+    }
+
     async fn disconnect(&self, id: &str) {
         let mut sessions = self.sessions.lock().await;
         *self
             .revisions
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .entry(id.to_string())
             .or_default() += 1;
         let session = sessions.remove(id);
@@ -328,10 +383,27 @@ pub(crate) fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// The result of `work`, or None when it takes longer than `limit`.
+async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(limit, work).await.ok()
+}
+
+/// Runs `work` on a thread that may block. Tauri runs a sync command on the
+/// main thread, where a slow disk or a network folder freezes the window.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> CommandResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    tokio::task::spawn_blocking(work).await.map_err(message)?
+}
+
 /// What SSMS knows on this PC, or the registered servers of an exported
 /// `.regsrvr` file.
 #[tauri::command]
-pub fn ssms_connections(file: Option<String>) -> CommandResult<Vec<SsmsConnection>> {
+pub async fn ssms_connections(file: Option<String>) -> CommandResult<Vec<SsmsConnection>> {
+    blocking(move || find_ssms_connections(file)).await
+}
+
+fn find_ssms_connections(file: Option<String>) -> CommandResult<Vec<SsmsConnection>> {
     match file {
         Some(path) => ssms::read_file(Path::new(&path)).map_err(message),
         None => Ok(ssms::app_data()
@@ -355,19 +427,27 @@ pub struct SsmsPick {
 /// Saves the picked SSMS connections, with the passwords SSMS saved for this
 /// Windows user. They are read again here, so no password reaches the page.
 #[tauri::command]
-pub fn ssms_import(
-    state: State<'_, ExplorerState>,
+pub async fn ssms_import(
+    app: AppHandle,
     file: Option<String>,
     picks: Vec<SsmsPick>,
 ) -> CommandResult<Vec<SavedConnection>> {
-    let found = ssms_connections(file)?;
+    blocking(move || import_from_ssms(&app.state::<ExplorerState>(), file, picks)).await
+}
+
+fn import_from_ssms(
+    state: &ExplorerState,
+    file: Option<String>,
+    picks: Vec<SsmsPick>,
+) -> CommandResult<Vec<SavedConnection>> {
+    let found = find_ssms_connections(file)?;
     let mut saved = Vec::new();
     for pick in picks {
         let Some(connection) = found.iter().find(|c| c.id == pick.id) else {
             continue;
         };
         if let Some(id) = pick.existing {
-            let mut store = state.connections.lock().unwrap();
+            let mut store = state.connections.lock().expect("lock poisoned");
             let mut existing = store.get(&id).map_err(message)?.clone();
             let from_ssms = connection.to_saved(existing.environment);
             existing.group = from_ssms.group;
@@ -387,52 +467,79 @@ pub fn ssms_import(
 /// Moves connections into a group, or out of any with None. Unlike saving,
 /// it leaves their Sessions open.
 #[tauri::command]
-pub fn group_connections(
-    state: State<'_, ExplorerState>,
+pub async fn group_connections(
+    app: AppHandle,
     ids: Vec<String>,
     group: Option<String>,
 ) -> CommandResult<Vec<SavedConnection>> {
-    state
-        .connections
-        .lock()
-        .unwrap()
-        .set_group(&ids, group.as_deref())
-        .map_err(message)
+    blocking(move || {
+        app.state::<ExplorerState>()
+            .connections
+            .lock()
+            .expect("lock poisoned")
+            .set_group(&ids, group.as_deref())
+            .map_err(message)
+    })
+    .await
+}
+
+/// Why the Saved Connections file could not be read, if it could not.
+#[tauri::command]
+pub fn connections_unreadable(state: State<'_, ExplorerState>) -> Option<String> {
+    let store = state.connections.lock().expect("lock poisoned");
+    store.unreadable().map(str::to_string)
 }
 
 #[tauri::command]
 pub fn list_connections(state: State<'_, ExplorerState>) -> Vec<SavedConnection> {
-    state.connections.lock().unwrap().list().to_vec()
+    state
+        .connections
+        .lock()
+        .expect("lock poisoned")
+        .list()
+        .to_vec()
 }
 
 #[tauri::command]
 pub fn list_connection_groups(state: State<'_, ExplorerState>) -> Vec<String> {
-    state.connections.lock().unwrap().list_groups()
+    state
+        .connections
+        .lock()
+        .expect("lock poisoned")
+        .list_groups()
 }
 
 /// Rename a group, or explicitly ungroup its servers with no new name.
 #[tauri::command]
-pub fn update_connection_group(
-    state: State<'_, ExplorerState>,
+pub async fn update_connection_group(
+    app: AppHandle,
     name: String,
     new_name: Option<String>,
 ) -> CommandResult<()> {
-    state
-        .connections
-        .lock()
-        .unwrap()
-        .update_group(&name, new_name.as_deref())
-        .map_err(message)
+    blocking(move || {
+        app.state::<ExplorerState>()
+            .connections
+            .lock()
+            .expect("lock poisoned")
+            .update_group(&name, new_name.as_deref())
+            .map_err(message)
+    })
+    .await
 }
 
 /// Saves the connection and, for SQL logins, the password when one was typed.
 #[tauri::command]
 pub async fn save_connection(
+    app: AppHandle,
     state: State<'_, ExplorerState>,
     connection: SavedConnection,
     password: Option<String>,
 ) -> CommandResult<SavedConnection> {
-    let saved = state.store_connection(connection, password)?;
+    let saved = blocking(move || {
+        app.state::<ExplorerState>()
+            .store_connection(connection, password)
+    })
+    .await?;
     // Settings may have changed; the next expand reconnects with them.
     state.disconnect(&saved.id).await;
     Ok(saved)
@@ -472,7 +579,7 @@ pub async fn connection_databases(
     if connection.authentication != Authentication::Entra {
         connection.default_database = None;
     }
-    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(20), async {
         let mut session = Session::open(&connection, password, APPLICATION_NAME)
             .await
             .map_err(message)?;
@@ -503,9 +610,7 @@ pub async fn explorer_databases(
     state: State<'_, ExplorerState>,
     id: String,
 ) -> CommandResult<Vec<CatalogItem>> {
-    let session = state.session(&id).await?;
-    let mut session = session.lock().await;
-    catalog::databases(&mut session).await.map_err(message)
+    state.read(&id, catalog::databases).await
 }
 
 #[tauri::command]
@@ -515,11 +620,11 @@ pub async fn explorer_objects(
     database: String,
     folder: ObjectFolder,
 ) -> CommandResult<Vec<CatalogItem>> {
-    let session = state.session(&id).await?;
-    let mut session = session.lock().await;
-    catalog::objects(&mut session, &database, folder)
+    state
+        .read(&id, async |session: &mut Session| {
+            catalog::objects(session, &database, folder).await
+        })
         .await
-        .map_err(message)
 }
 
 #[tauri::command]
@@ -530,11 +635,11 @@ pub async fn explorer_table_children(
     object_id: i64,
     folder: TableFolder,
 ) -> CommandResult<Vec<CatalogItem>> {
-    let session = state.session(&id).await?;
-    let mut session = session.lock().await;
-    catalog::table_children(&mut session, &database, object_id, folder)
+    state
+        .read(&id, async |session: &mut Session| {
+            catalog::table_children(session, &database, object_id, folder).await
+        })
         .await
-        .map_err(message)
 }
 
 #[derive(serde::Deserialize)]
@@ -557,70 +662,56 @@ pub async fn explorer_script(
     object_id: i64,
     kind: ScriptKind,
 ) -> CommandResult<String> {
-    use quervio_core::scripting;
-    let session = state.session(&id).await?;
-    let mut session = session.lock().await;
-    let is_module = matches!(&kind, ScriptKind::Create | ScriptKind::Alter);
-    let script = match kind {
-        ScriptKind::SelectTop => {
-            scripting::select_top(&mut session, &database, object_id, 1000).await
-        }
-        ScriptKind::CreateTable => {
-            scripting::create_table(&mut session, &database, object_id).await
-        }
-        ScriptKind::Create => {
-            scripting::module_definition(&mut session, &database, object_id).await
-        }
-        ScriptKind::Alter => scripting::module_definition(&mut session, &database, object_id)
-            .await
-            .map(|definition| scripting::as_alter(&definition)),
-    };
-    let script = script.map_err(message)?;
-    if is_module {
-        let db = catalog::quote_name(&database);
-        let flags=session.query_table(&format!("SELECT uses_ansi_nulls,uses_quoted_identifier FROM {db}.sys.sql_modules WHERE object_id={object_id}"),1).await.map_err(message)?;
-        if let Some(row) = flags.rows.first() {
-            return Ok(format!(
-                "SET ANSI_NULLS {};\nGO\nSET QUOTED_IDENTIFIER {};\nGO\n{script}",
-                if row[0].as_deref() == Some("0") {
-                    "OFF"
-                } else {
-                    "ON"
-                },
-                if row[1].as_deref() == Some("0") {
-                    "OFF"
-                } else {
-                    "ON"
-                }
-            ));
-        }
-    }
-    Ok(script)
+    state
+        .read(&id, async |session: &mut Session| match kind {
+            ScriptKind::SelectTop => {
+                scripting::select_top(session, &database, object_id, 1000).await
+            }
+            ScriptKind::CreateTable => scripting::create_table(session, &database, object_id).await,
+            ScriptKind::Create | ScriptKind::Alter => {
+                let definition =
+                    scripting::module_definition(session, &database, object_id).await?;
+                let options = scripting::module_options(session, &database, object_id).await?;
+                Ok(match kind {
+                    ScriptKind::Alter => options + &scripting::as_alter(&definition),
+                    _ => options + &definition,
+                })
+            }
+        })
+        .await
 }
 
 /// Reads a `.sql` file chosen in the Open dialog.
 #[tauri::command]
-pub fn file_read(path: std::path::PathBuf) -> CommandResult<String> {
-    quervio_core::files::read_script(&path).map_err(message)
+pub async fn file_read(path: PathBuf) -> CommandResult<String> {
+    blocking(move || quervio_core::files::read_script(&path).map_err(message)).await
 }
 
 /// Writes a `.sql` file chosen in the Save dialog.
 #[tauri::command]
-pub fn file_write(path: std::path::PathBuf, text: String) -> CommandResult<()> {
-    quervio_core::files::write_script(&path, &text).map_err(message)
+pub async fn file_write(path: PathBuf, text: String) -> CommandResult<()> {
+    blocking(move || quervio_core::files::write_script(&path, &text).map_err(message)).await
 }
 
 /// The Query Tabs snapshot saved by the last run, if any.
 #[tauri::command]
-pub fn tabs_load(state: State<'_, ExplorerState>) -> CommandResult<crate::tabs::LoadedTabs> {
-    state.tabs.lock().map_err(message)?.load()
+pub async fn tabs_load(app: AppHandle) -> CommandResult<crate::tabs::LoadedTabs> {
+    blocking(move || {
+        let state = app.state::<ExplorerState>();
+        state.tabs.lock().map_err(message)?.load()
+    })
+    .await
 }
 
 /// Saves the Query Tabs snapshot (JSON written by the frontend), through a
 /// temporary file so a crash never leaves half of it.
 #[tauri::command]
-pub fn tabs_save(state: State<'_, ExplorerState>, snapshot: String) -> CommandResult<()> {
-    state.tabs.lock().map_err(message)?.save(&snapshot)
+pub async fn tabs_save(app: AppHandle, snapshot: String) -> CommandResult<()> {
+    blocking(move || {
+        let state = app.state::<ExplorerState>();
+        state.tabs.lock().map_err(message)?.save(&snapshot)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -631,7 +722,7 @@ mod tests {
     #[test]
     fn sqlcmd_connect_to_an_unsaved_server_cannot_reach_the_saved_password() {
         let dir = std::env::temp_dir().join(format!("quervio-test-{}", uuid::Uuid::new_v4()));
-        let state = ExplorerState::open(&dir, &dir).unwrap();
+        let state = ExplorerState::open(&dir, &dir);
         let saved = state
             .connections
             .lock()
@@ -721,7 +812,7 @@ mod tests {
     #[tokio::test]
     async fn saved_password_is_not_reused_for_modified_server_login_or_weakened_tls() {
         let dir = std::env::temp_dir().join(format!("quervio-cred-guard-{}", uuid::Uuid::new_v4()));
-        let mut state = ExplorerState::open(&dir, &dir).unwrap();
+        let mut state = ExplorerState::open(&dir, &dir);
         state.secrets = Box::new(MemorySecretStore::default());
         let saved = state
             .connections
@@ -800,9 +891,9 @@ mod tests {
         }
     }
 
-    fn state_with_secrets() -> (std::path::PathBuf, ExplorerState, Arc<MemorySecretStore>) {
+    fn state_with_secrets() -> (PathBuf, ExplorerState, Arc<MemorySecretStore>) {
         let dir = std::env::temp_dir().join(format!("quervio-pair-{}", uuid::Uuid::new_v4()));
-        let mut state = ExplorerState::open(&dir, &dir).unwrap();
+        let mut state = ExplorerState::open(&dir, &dir);
         let secrets = Arc::new(MemorySecretStore::default());
         state.secrets = Box::new(SharedSecrets(secrets.clone()));
         (dir, state, secrets)
@@ -930,6 +1021,25 @@ mod tests {
         }
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         reader.join().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_never_comes_is_given_up_on() {
+        assert_eq!(within(Duration::from_secs(5), async { 7 }).await, Some(7));
+        let never = std::future::pending::<()>();
+        assert_eq!(within(Duration::from_millis(10), never).await, None);
+    }
+
+    #[test]
+    fn the_app_starts_with_a_connections_file_it_cannot_read() {
+        let dir = std::env::temp_dir().join(format!("quervio-unread-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("connections.json"), "{\"connections\":[{").unwrap();
+        let state = ExplorerState::open(&dir, &dir);
+        let store = state.connections.lock().unwrap();
+        assert!(store.unreadable().is_some() && store.list().is_empty());
+        drop(store);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

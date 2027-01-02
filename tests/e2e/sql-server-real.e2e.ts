@@ -390,6 +390,62 @@ describeSql("Quervio Real Desktop App — Isolated Docker SQL Server E2E", () =>
     await assert.rejects(executeIn(tabId, "SELECT 1;"), /not connected/);
   });
 
+  it("runs the steps of a SQLCMD script in order, into files, a shell and Messages", async () => {
+    const tabId = `e2e-sqlcmd-${Date.now()}`;
+    const [out, err] = ["sqlcmd-out.txt", "sqlcmd-err.txt"].map((name) => path.join(TEST_DATA_DIR, name));
+    await invokeTauri("query_open", { tabId, connectionId: testConnId, database: testDbName });
+    const run = async (lines: string[], allowDestructive = false) => {
+      const preview = await invokeTauri<{ token: string; hasLocalCommands: boolean; needsConfirmation: boolean }>(
+        "query_sqlcmd_prepare", { tabId, filePath: null, baseLine: 0, script: lines.join("\n") });
+      const { events } = await invokeTauriWithChannel("query_sqlcmd_execute", {
+        tabId, token: preview.token, confirmed: true, allowDestructive, options: DEFAULT_EXEC_OPTIONS,
+      });
+      return { preview, events: JSON.stringify(events) };
+    };
+
+    const ran = await run([
+      ':setvar Name "first set"',
+      `:out "${out}"`,
+      `:error "${err}"`,
+      "SELECT N'$(NAME)' AS Label;",
+      "GO 2",
+      ":out stdout",
+      "SELECT * FROM dbo.E2eNoSuchTable;",
+      "GO",
+      "!! echo from-the-shell",
+      "SELECT 2 AS Later;",
+      ":exit(PRINT 'goodbye')",
+      "SELECT 3 AS Never;",
+    ]);
+    assert.equal(ran.preview.hasLocalCommands, true);
+    // An error lets the script go on; :exit ends it.
+    assert.match(ran.events, /Msg 208, Level 16, State 1, Line 7.*from-the-shell.*Later.*goodbye.*"outcome":"failed"/);
+    assert.doesNotMatch(ran.events, /Never/);
+    assert.equal((await fs.readFile(out, "utf8")).match(/Label\r\nfirst set/g)?.length, 2);
+    assert.match(await fs.readFile(err, "utf8"), /E2eNoSuchTable/);
+
+    const stopped = await run([":on error exit", "SELECT * FROM dbo.E2eNoSuchTable;", "GO", "SELECT 3 AS Never;"]);
+    assert.match(stopped.events, /"outcome":"failed"/);
+    assert.doesNotMatch(stopped.events, /Never/);
+    await invokeTauri("query_close", { tabId });
+  });
+
+  it("keeps the last output when a Production tab refuses an unconfirmed script", async () => {
+    const connections = await invokeTauri<{ id: string }[]>("list_connections");
+    const test = connections.find((c) => c.id === testConnId)!;
+    const guarded = await invokeTauri<{ id: string }>("save_connection", {
+      connection: { ...test, id: "", name: "E2E guarded", environment: "production" }, password: sqlFixture!.password,
+    });
+    const tabId = `e2e-guarded-${Date.now()}`;
+    await invokeTauri("query_open", { tabId, connectionId: guarded.id, database: testDbName });
+    await executeIn(tabId, "SELECT 'kept' AS a;");
+    await assert.rejects(executeIn(tabId, "DROP TABLE dbo.E2eNoExec;"), /need confirmation/);
+    const cell = await invokeTauri<{ text: string }>("result_cell", { tabId, set: 0, row: 0, column: 0 });
+    assert.equal(cell.text, "kept", "A refused script must not replace what the grid shows");
+    await invokeTauri("query_close", { tabId });
+    await invokeTauri("delete_connection", { id: guarded.id });
+  });
+
   it("prompts Open transactions on tab close and rolls back uncommitted writes", async () => {
     await typeInMonaco("BEGIN TRANSACTION;\nINSERT INTO dbo.E2eItems (Id, Title, Notes) VALUES (99, N'Uncommitted', NULL);\nSELECT @@TRANCOUNT AS OpenTran;");
     await $("button=Execute").click();

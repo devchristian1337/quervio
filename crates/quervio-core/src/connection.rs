@@ -2,12 +2,13 @@
 //! never go in this file; they live in a [`crate::secrets::SecretStore`].
 
 use std::fs;
-use std::io::Write;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::files;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +72,9 @@ pub struct ConnectionStore {
     path: PathBuf,
     connections: Vec<SavedConnection>,
     groups: Vec<String>,
+    /// Set while the file holds something that could not be read: saving must
+    /// not destroy it.
+    unreadable: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -89,29 +93,28 @@ enum ConnectionFile {
 }
 
 impl ConnectionStore {
-    /// Opens the store at `path`; a missing file is an empty store.
-    pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
+    /// Opens the store at `path`. A missing file is an empty store, and so is
+    /// one that cannot be read, which [`Self::unreadable`] then tells: the app
+    /// must start all the same, to say so and to go on without it.
+    pub fn open(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let data = match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes)? {
-                ConnectionFile::Catalog(data) => data,
-                ConnectionFile::Legacy(connections) => StoredConnections {
-                    connections,
-                    groups: Vec::new(),
-                },
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                StoredConnections::default()
-            }
-            Err(error) => return Err(error.into()),
+        let (data, unreadable) = match read_connections(&path) {
+            Ok(data) => (data, None),
+            Err(error) => (StoredConnections::default(), Some(error.to_string())),
         };
         let mut store = Self {
             path,
             connections: data.connections,
             groups: data.groups,
+            unreadable,
         };
         store.groups = store.list_groups();
-        Ok(store)
+        store
+    }
+
+    /// Why the file could not be read, until something is saved in its place.
+    pub fn unreadable(&self) -> Option<&str> {
+        self.unreadable.as_deref()
     }
 
     pub fn list(&self) -> &[SavedConnection] {
@@ -139,9 +142,7 @@ impl ConnectionStore {
             next_groups.push(name.to_string());
         }
         next_groups = merged_groups(&next_groups, &next_connections);
-        self.write_data(&next_connections, &next_groups)?;
-        self.connections = next_connections;
-        self.groups = next_groups;
+        self.replace(next_connections, next_groups)?;
         Ok(())
     }
 
@@ -163,9 +164,7 @@ impl ConnectionStore {
             None => next_connections.push(connection.clone()),
         }
         let next_groups = merged_groups(&self.groups, &next_connections);
-        self.write_data(&next_connections, &next_groups)?;
-        self.connections = next_connections;
-        self.groups = next_groups;
+        self.replace(next_connections, next_groups)?;
         Ok(connection)
     }
 
@@ -186,9 +185,7 @@ impl ConnectionStore {
             moved.push(connection.clone());
         }
         let next_groups = merged_groups(&self.groups, &next_connections);
-        self.write_data(&next_connections, &next_groups)?;
-        self.connections = next_connections;
-        self.groups = next_groups;
+        self.replace(next_connections, next_groups)?;
         Ok(moved)
     }
 
@@ -196,43 +193,47 @@ impl ConnectionStore {
         let next_groups = merged_groups(&self.groups, &self.connections);
         let mut next_connections = self.connections.clone();
         next_connections.retain(|connection| connection.id != id);
-        self.write_data(&next_connections, &next_groups)?;
-        self.connections = next_connections;
-        self.groups = next_groups;
+        self.replace(next_connections, next_groups)?;
         Ok(())
     }
 
-    /// Writes through a unique flushed temporary file so a crash never leaves
-    /// half a file and a failure leaves existing state untouched.
-    fn write_data(&self, connections: &[SavedConnection], groups: &[String]) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let temporary = temporary_path(&self.path);
+    /// Puts `connections` and `groups` in the file, then in memory: a failure
+    /// leaves both as they were.
+    fn replace(&mut self, connections: Vec<SavedConnection>, groups: Vec<String>) -> Result<()> {
         let data = StoredConnections {
-            connections: connections.to_vec(),
-            groups: groups.to_vec(),
+            connections,
+            groups,
         };
         let bytes = serde_json::to_vec_pretty(&data)?;
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&temporary);
-            return Err(error.into());
+        if self.unreadable.is_some() {
+            files::write_app_file_keeping_backup(&self.path, &bytes)?;
+        } else {
+            files::write_app_file(&self.path, &bytes)?;
         }
-        if let Err(error) = fs::rename(&temporary, &self.path) {
-            let _ = fs::remove_file(&temporary);
-            return Err(error.into());
-        }
+        self.unreadable = None;
+        self.connections = data.connections;
+        self.groups = data.groups;
         Ok(())
     }
+}
+
+fn read_connections(path: &Path) -> Result<StoredConnections> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(StoredConnections::default());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    // Tolerate a BOM, e.g. if the file was edited with Notepad.
+    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    Ok(match serde_json::from_slice(json)? {
+        ConnectionFile::Catalog(data) => data,
+        ConnectionFile::Legacy(connections) => StoredConnections {
+            connections,
+            groups: Vec::new(),
+        },
+    })
 }
 
 fn merged_groups(explicit: &[String], connections: &[SavedConnection]) -> Vec<String> {
@@ -241,12 +242,6 @@ fn merged_groups(explicit: &[String], connections: &[SavedConnection]) -> Vec<St
     groups.sort();
     groups.dedup();
     groups
-}
-
-fn temporary_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
-    path.with_file_name(name)
 }
 
 #[cfg(test)]
@@ -274,19 +269,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("connections.json");
 
-        let mut store = ConnectionStore::open(&path).unwrap();
+        let mut store = ConnectionStore::open(&path);
         assert!(store.list().is_empty());
         let saved = store.save(sample()).unwrap();
         assert!(!saved.id.is_empty());
 
-        let reopened = ConnectionStore::open(&path).unwrap();
+        let reopened = ConnectionStore::open(&path);
         assert_eq!(reopened.list(), [saved]);
     }
 
     #[test]
     fn save_with_an_existing_id_replaces_it() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = ConnectionStore::open(dir.path().join("c.json")).unwrap();
+        let mut store = ConnectionStore::open(dir.path().join("c.json"));
         let mut saved = store.save(sample()).unwrap();
         saved.environment = Environment::Test;
         store.save(saved.clone()).unwrap();
@@ -297,7 +292,7 @@ mod tests {
     #[test]
     fn remove_deletes_only_that_connection() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = ConnectionStore::open(dir.path().join("c.json")).unwrap();
+        let mut store = ConnectionStore::open(dir.path().join("c.json"));
         let first = store.save(sample()).unwrap();
         let second = store.save(sample()).unwrap();
         store.remove(&first.id).unwrap();
@@ -317,30 +312,22 @@ mod tests {
         let mut connection = sample();
         connection.id = "existing".into();
         fs::write(&path, serde_json::to_vec(&[connection]).unwrap()).unwrap();
-        let mut store = ConnectionStore::open(&path).unwrap();
+        let mut store = ConnectionStore::open(&path);
         store.remove("existing").unwrap();
-        let mut reopened = ConnectionStore::open(&path).unwrap();
+        let mut reopened = ConnectionStore::open(&path);
         assert!(reopened.list().is_empty());
         assert_eq!(reopened.list_groups(), ["Rossi"]);
         reopened.update_group("Rossi", Some("Renamed")).unwrap();
-        assert_eq!(
-            ConnectionStore::open(&path).unwrap().list_groups(),
-            ["Renamed"]
-        );
+        assert_eq!(ConnectionStore::open(&path).list_groups(), ["Renamed"]);
         reopened.update_group("Renamed", None).unwrap();
-        assert!(
-            ConnectionStore::open(&path)
-                .unwrap()
-                .list_groups()
-                .is_empty()
-        );
+        assert!(ConnectionStore::open(&path).list_groups().is_empty());
     }
 
     #[test]
     fn updating_a_group_preserves_connections_and_merges_existing_groups() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("connections.json");
-        let mut store = ConnectionStore::open(&path).unwrap();
+        let mut store = ConnectionStore::open(&path);
         let first = store.save(sample()).unwrap();
         let mut second = sample();
         second.group = Some("Other".into());
@@ -352,7 +339,7 @@ mod tests {
             Some("Other")
         );
         store.update_group("Other", None).unwrap();
-        let reopened = ConnectionStore::open(&path).unwrap();
+        let reopened = ConnectionStore::open(&path);
         assert_eq!(reopened.list().len(), 2);
         assert!(reopened.list().iter().all(|c| c.group.is_none()));
         assert!(reopened.list_groups().is_empty());
@@ -363,7 +350,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("c.json");
         fs::write(&path, r#"[{"id":"a","name":"","server":"s","authentication":{"kind":"windows"},"defaultDatabase":null,"environment":"test","encrypt":"mandatory","trustServerCertificate":false}]"#).unwrap();
-        let mut store = ConnectionStore::open(&path).unwrap();
+        let mut store = ConnectionStore::open(&path);
         assert_eq!(store.get("a").unwrap().group, None);
         let other = store.save(sample()).unwrap();
 
@@ -371,7 +358,6 @@ mod tests {
         assert_eq!(moved.len(), 1);
         assert_eq!(
             ConnectionStore::open(&path)
-                .unwrap()
                 .get("a")
                 .unwrap()
                 .group
@@ -415,10 +401,56 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_read_starts_empty_and_is_kept_when_something_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let backup = dir.path().join("connections.json.bak");
+        let newer = r#"{"connections":[{"id":"a","name":"","server":"s","authentication":{"kind":"passkey"},"defaultDatabase":null,"environment":"test","encrypt":"mandatory","trustServerCertificate":false}]}"#;
+        for broken in ["", r#"{"connections":[{"id""#, newer] {
+            fs::write(&path, broken).unwrap();
+            let mut store = ConnectionStore::open(&path);
+            assert!(store.unreadable().is_some(), "{broken}");
+            assert!(store.list().is_empty());
+            // Nothing is touched until the user saves something.
+            assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+
+            let saved = store.save(sample()).unwrap();
+            assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
+            assert_eq!(store.unreadable(), None);
+            // Only that once: from here on the file is the app's own.
+            store.remove(&saved.id).unwrap();
+            assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
+            assert_eq!(ConnectionStore::open(&path).unreadable(), None);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_kept_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        fs::write(&path, "broken").unwrap();
+        fs::create_dir(dir.path().join("connections.json.bak")).unwrap();
+        let mut store = ConnectionStore::open(&path);
+        assert!(store.save(sample()).is_err());
+        assert!(store.unreadable().is_some() && store.list().is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        fs::write(&path, "\u{feff}{\"connections\":[],\"groups\":[\"Rossi\"]}").unwrap();
+        let store = ConnectionStore::open(&path);
+        assert_eq!(store.unreadable(), None);
+        assert_eq!(store.list_groups(), ["Rossi"]);
+    }
+
+    #[test]
     fn failed_write_leaves_in_memory_state_unchanged_and_cleans_up_temp() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("connections.json");
-        let mut store = ConnectionStore::open(&path).unwrap();
+        let mut store = ConnectionStore::open(&path);
         fs::create_dir(&path).unwrap();
         assert!(store.save(sample()).is_err());
         assert!(store.list().is_empty());

@@ -6,15 +6,24 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use quervio_core::connection::{Authentication, Environment, SavedConnection};
-use quervio_core::execution::{CancelToken, ExecutionEvent, Outcome, SESSION_LOST};
-use quervio_core::results::{CellValue, ResultLimits, SharedResults, SortDirection};
+use quervio_core::execution::{CancelToken, ExecutionEvent, Outcome, SESSION_LOST, TransactionEnd};
+use quervio_core::files::write_atomic;
+use quervio_core::results::{
+    CellValue, Headers, ResultLimits, SearchDirection, SharedResultSet, SharedResults,
+    SortDirection,
+};
 use quervio_core::session::{ServerInfo, Session};
+use quervio_core::sqlcmd::FileAccess;
 use tauri::State;
 use tauri::ipc::{Channel, Response};
 
-use crate::explorer::{CommandResult, ExplorerState, message};
+use crate::explorer::{CommandResult, ExplorerState, blocking, message};
+
+mod sqlcmd;
 
 const APPLICATION_NAME: &str = "Quervio - Query";
+
+type SharedSession = Arc<tokio::sync::Mutex<Session>>;
 
 // Private, in-memory connection context. Metadata must not switch to a saved
 // profile's new server/login/password, or run SELECTs on the user's Session.
@@ -50,7 +59,7 @@ impl SessionTarget {
 pub struct QueryState {
     connections: Mutex<HashMap<String, SessionTarget>>,
     sqlcmd: Arc<Mutex<HashMap<String, PendingSqlcmd>>>,
-    sessions: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Session>>>>,
+    sessions: tokio::sync::Mutex<HashMap<String, SharedSession>>,
     /// Bumped whenever a tab is closed or its Session is invalidated, so an
     /// in-flight `query_open`, Azure DB reconnect, or SQLCMD `:connect` never
     /// installs state or credentials for a closed tab.
@@ -143,10 +152,11 @@ fn forward_events(
                     Ok(None) | Err(_) => break,
                 }
             }
-            let _ = on_event.send(match items.len() {
-                1 => Delivery::Event(items.pop().unwrap()),
-                _ => Delivery::Batch(Batch::Messages { items }),
-            });
+            let delivery = match <[ExecutionEvent; 1]>::try_from(items) {
+                Ok([event]) => Delivery::Event(event),
+                Err(items) => Delivery::Batch(Batch::Messages { items }),
+            };
+            let _ = on_event.send(delivery);
         }
     });
     (sender, task)
@@ -155,33 +165,6 @@ fn forward_events(
 const CLIPPED_EXPORT_ERROR: &str =
     "This result contains truncated values. Increase the cell limit and rerun before exporting.";
 
-fn sibling_temp_path(path: &std::path::Path, suffix: &str) -> CommandResult<std::path::PathBuf> {
-    let file_name = path
-        .file_name()
-        .ok_or("Choose a file name for the export.")?
-        .to_string_lossy();
-    Ok(path.with_file_name(format!("{file_name}.{suffix}.{}", uuid::Uuid::new_v4())))
-}
-
-/// Writes a file whole or not at all: beside `path` first, then in its place.
-fn write_export(
-    path: &std::path::Path,
-    extension: &str,
-    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> std::io::Result<()>,
-) -> CommandResult<()> {
-    let temporary = sibling_temp_path(path, &format!("{extension}.partial"))?;
-    let result = (|| {
-        let mut writer = std::io::BufWriter::new(std::fs::File::create(&temporary)?);
-        write(&mut writer)?;
-        writer.into_inner()?.sync_all()?;
-        std::fs::rename(&temporary, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result.map_err(message)
-}
-
 fn write_markdown_file(
     data: &quervio_core::results::ResultSet,
     path: &std::path::Path,
@@ -189,9 +172,10 @@ fn write_markdown_file(
     if data.has_clipped_cells() {
         return Err(CLIPPED_EXPORT_ERROR.into());
     }
-    write_export(path, "md", |out| {
+    write_atomic(path, |out| {
         data.write_markdown(out, 0..usize::MAX, 0..usize::MAX)
     })
+    .map_err(message)
 }
 
 fn write_result_file(
@@ -203,8 +187,8 @@ fn write_result_file(
         return Err(CLIPPED_EXPORT_ERROR.into());
     }
     match format {
-        "csv" => write_export(path, "csv", |out| data.write_csv(out)),
-        "xlsx" => write_export(path, "xlsx", |out| data.write_xlsx(out)),
+        "csv" => write_atomic(path, |out| data.write_csv(out)).map_err(message),
+        "xlsx" => write_atomic(path, |out| data.write_xlsx(out)).map_err(message),
         _ => Err("Choose CSV or XLSX.".into()),
     }
 }
@@ -324,7 +308,11 @@ pub async fn query_sqlcmd_prepare(
         &script,
         file_path.as_deref().map(std::path::Path::new),
         base_line,
-        allow_file_reads.unwrap_or(false),
+        if allow_file_reads.unwrap_or(false) {
+            FileAccess::Allowed
+        } else {
+            FileAccess::Denied
+        },
     ) {
         Ok(script) => script,
         Err(quervio_core::sqlcmd::PrepareError::FileAccessRequired) => {
@@ -340,10 +328,15 @@ pub async fn query_sqlcmd_prepare(
         )
     });
     let destructive = sqlcmd_check(&script);
-    let environment = state.environments.lock().unwrap().get(&tab_id).copied();
+    let environment = state
+        .environments
+        .lock()
+        .expect("lock poisoned")
+        .get(&tab_id)
+        .copied();
     let needs_confirmation = sqlcmd_needs_confirmation(environment, &script, &destructive);
     let token = uuid::Uuid::new_v4().to_string();
-    let mut pending = state.sqlcmd.lock().unwrap();
+    let mut pending = state.sqlcmd.lock().expect("lock poisoned");
     pending.retain(|_, entry| entry.created.elapsed() < SQLCMD_PREVIEW_LIFETIME);
     // A tab reviews one script at a time: a new preview replaces its last one.
     pending.retain(|_, entry| entry.tab_id != tab_id);
@@ -374,7 +367,7 @@ pub async fn query_sqlcmd_prepare(
 /// Forgets a preview the user declined, so it no longer counts as pending.
 #[tauri::command]
 pub fn query_sqlcmd_discard(state: State<'_, QueryState>, tab_id: String, token: String) {
-    let mut pending = state.sqlcmd.lock().unwrap();
+    let mut pending = state.sqlcmd.lock().expect("lock poisoned");
     if pending
         .get(&token)
         .is_some_and(|entry| entry.tab_id == tab_id)
@@ -409,6 +402,10 @@ fn sqlcmd_message(text: String, is_error: bool) -> ExecutionEvent {
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a named argument of the page's call"
+)]
 pub async fn query_sqlcmd_execute(
     explorer: State<'_, ExplorerState>,
     state: State<'_, QueryState>,
@@ -419,296 +416,48 @@ pub async fn query_sqlcmd_execute(
     options: ExecuteOptions,
     on_event: Channel<Delivery>,
 ) -> CommandResult<Outcome> {
-    use quervio_core::sqlcmd::Step;
-    use std::io::Write;
     if !confirmed {
         return Err("The expanded SQLCMD script was not confirmed.".into());
     }
     let pending = state
         .sqlcmd
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .remove(&token)
         .ok_or("SQLCMD preview expired or already used.")?;
     if pending.tab_id != tab_id || pending.created.elapsed() >= SQLCMD_PREVIEW_LIFETIME {
         return Err("SQLCMD preview does not match this Query Tab or has expired.".into());
     }
-    let run = state.start(&tab_id, options.timeout_seconds).await?;
-    if pending.revision != state.revision(&tab_id)
-        || Arc::as_ptr(&run.session) as usize != pending.session_ptr
-    {
-        return Err(
-            "SQLCMD preview no longer matches this Query Tab's Session. Prepare it again.".into(),
-        );
-    }
-    let current_env = state.environments.lock().unwrap().get(&tab_id).copied();
-    let needs_confirmation = pending.needs_confirmation
-        || sqlcmd_needs_confirmation(current_env, &pending.script, &sqlcmd_check(&pending.script));
-    if needs_confirmation && !allow_destructive {
-        return Err(UNCONFIRMED.into());
-    }
-    let script = pending.script;
-    let cancel = run.registration.cancel.clone();
+    let run = state
+        .start(&tab_id, options.timeout_seconds, |session, environment| {
+            if pending.revision != state.revision(&tab_id)
+                || Arc::as_ptr(session) as usize != pending.session_ptr
+            {
+                return Err(
+                    "SQLCMD preview no longer matches this Query Tab's Session. Prepare it again."
+                        .into(),
+                );
+            }
+            let needs_confirmation = pending.needs_confirmation
+                || sqlcmd_needs_confirmation(
+                    environment,
+                    &pending.script,
+                    &sqlcmd_check(&pending.script),
+                );
+            if needs_confirmation && !allow_destructive {
+                return Err(UNCONFIRMED.into());
+            }
+            Ok(())
+        })
+        .await?;
     let started = std::time::Instant::now();
-    let results = run.results.clone();
     let mut active = run.session.lock().await;
     let (events, forwarder) = forward_events(on_event);
-    let mut lost = false;
-    let mut outcome = Outcome::Succeeded;
-    let mut exit_on_error = false;
-    let mut output: Option<std::io::BufWriter<std::fs::File>> = None;
-    let mut errors: Option<std::io::BufWriter<std::fs::File>> = None;
-    // On any Rust/OS error, still settle the timer/running state and report actual transactions.
-    let result: CommandResult<()> = async {
-        'steps: for step in script.steps {
-            if cancel.is_cancelled() {
-                outcome = Outcome::Cancelled;
-                break;
-            }
-            match step {
-                Step::Sql { sql, lines, repeat } => {
-                    for _ in 0..repeat {
-                        let mut write_error = None;
-                        let current = active
-                            .execute_append(
-                                &sql,
-                                0,
-                                &cancel,
-                                &results,
-                                options.limits(),
-                                true,
-                                |mut event| {
-                                    if let ExecutionEvent::Message {
-                                        line: Some(line),
-                                        header,
-                                        ..
-                                    } = &mut event
-                                    {
-                                        if let Some(source) = line
-                                            .checked_sub(1)
-                                            .and_then(|line| lines.get(line as usize))
-                                        {
-                                            *header = Some(sqlcmd_header(header.as_deref(), source));
-                                            *line = if source.file.is_some() { 0 } else { source.line };
-                                        }
-                                    }
-                                    match &event {
-                                        ExecutionEvent::Finished { .. } => return,
-                                        // Told once, after the final Finished.
-                                        ExecutionEvent::SessionClosed { .. } => {
-                                            lost = true;
-                                            return;
-                                        }
-                                        ExecutionEvent::Message { text, is_error, .. } => {
-                                            let writer = if *is_error {
-                                                errors.as_mut().or(output.as_mut())
-                                            } else {
-                                                output.as_mut()
-                                            };
-                                            if let Some(writer) = writer {
-                                                if let Err(error) = writeln!(writer, "{text}") {
-                                                    write_error = Some(error.to_string());
-                                                }
-                                            }
-                                        }
-                                        ExecutionEvent::ResultSetFinished { index, .. } => {
-                                            if let Some(writer) = output.as_mut() {
-                                                let sets = results.read().unwrap();
-                                                let text = sets[*index].copy_text(
-                                                    0..sets[*index].row_count(),
-                                                    0..sets[*index].columns().len(),
-                                                    true,
-                                                );
-                                                if let Err(error) = writeln!(writer, "{text}") {
-                                                    write_error = Some(error.to_string());
-                                                }
-                                            }
-                                        }
-                                        _ => {}
-                                    }
-                                    let _ = events.send(event);
-                                },
-                            )
-                            .await;
-                        if let Some(error) = write_error {
-                            return Err(error);
-                        }
-                        if current == Outcome::Cancelled {
-                            outcome = current;
-                            break 'steps;
-                        }
-                        if current == Outcome::Failed {
-                            outcome = current;
-                            if exit_on_error || lost {
-                                break 'steps;
-                            }
-                        }
-                    }
-                }
-                Step::OnError { exit } => exit_on_error = exit,
-                Step::Quit => break,
-                Step::Exit(sql) => {
-                    if !sql.trim().is_empty() {
-                        let mut write_error = None;
-                        let exit_result = active
-                            .command_controlled(&sql, &cancel, |text| {
-                                if let Some(writer) = output.as_mut() {
-                                    if let Err(error) = writeln!(writer, "{text}") {
-                                        write_error = Some(error.to_string());
-                                    }
-                                }
-                                let _ = events.send(sqlcmd_message(text, false));
-                            })
-                            .await;
-                        if let Some(error) = write_error {
-                            return Err(error);
-                        }
-                        if let Err(error) = exit_result {
-                            if cancel.is_cancelled() {
-                                outcome = Outcome::Cancelled;
-                                let _ = events.send(sqlcmd_message(
-                                    cancel.cancellation_message().into(),
-                                    cancel.is_timed_out(),
-                                ));
-                                break 'steps;
-                            }
-                            return Err(message(error));
-                        }
-                    }
-                    break;
-                }
-                Step::Output { path, error } => {
-                    let writer = if path.eq_ignore_ascii_case("stdout")
-                        || path.eq_ignore_ascii_case("stderr")
-                    {
-                        None
-                    } else {
-                        Some(std::io::BufWriter::new(
-                            std::fs::File::create(path).map_err(message)?,
-                        ))
-                    };
-                    if error {
-                        if let Some(writer) = errors.as_mut() {
-                            writer.flush().map_err(message)?;
-                        }
-                        errors = writer;
-                    } else {
-                        if let Some(writer) = output.as_mut() {
-                            writer.flush().map_err(message)?;
-                        }
-                        output = writer;
-                    }
-                }
-                Step::Shell(command) => {
-                    let mut process = crate::platform::local_shell(&command);
-                    process
-                        .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::piped())
-                        .stderr(std::process::Stdio::piped())
-                        .kill_on_drop(true);
-                    let child=process.spawn().map_err(message)?;
-                    let pid=child.id();
-                    let _registration=pid.map(crate::processes::Registration::new);
-                    let process_output=child.wait_with_output();tokio::pin!(process_output);
-                    let cancelled=async {loop{if cancel.is_cancelled(){break;}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};
-                    let result=tokio::select!{result=&mut process_output=>Some(result.map_err(message)?),_=cancelled=>None};
-                    let Some(result)=result else {
-                        if let Some(pid)=pid {
-                            crate::processes::terminate_tree(pid).await;
-                        }
-                        outcome=Outcome::Cancelled;let _=events.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;
-                    };
-                    for (bytes, error) in [(&result.stdout, false), (&result.stderr, true)] {
-                        if !bytes.is_empty() {
-                            let text = String::from_utf8_lossy(bytes).into_owned();
-                            let writer = if error {
-                                errors.as_mut().or(output.as_mut())
-                            } else {
-                                output.as_mut()
-                            };
-                            if let Some(writer) = writer {
-                                writeln!(writer, "{text}").map_err(message)?;
-                            }
-                            let _ = events.send(sqlcmd_message(text, error));
-                        }
-                    }
-                    if !result.status.success() {
-                        outcome = Outcome::Failed;
-                        if exit_on_error {
-                            break;
-                        }
-                    }
-                }
-                Step::Connect {
-                    server,
-                    user,
-                    password,
-                    timeout,
-                } => {
-                    // A target switch closes the old connection, exactly as :connect specifies.
-                    if active.open_transactions().await.map_err(message)? != 0 {
-                        return Err(
-                            "End the open transaction before SQLCMD :connect changes servers."
-                                .into(),
-                        );
-                    }
-                    let mut connection = explorer.connection_from_server(&server)?;
-                    let known_target=connection.server.eq_ignore_ascii_case(&server);
-                    connection.server = server;
-                    let password = if let Some(user_name) = user {
-                        connection.authentication =
-                            quervio_core::connection::Authentication::Sql { user_name };
-                        password
-                    } else {
-                        connection.authentication =
-                            quervio_core::connection::Authentication::Windows;
-                        None
-                    };
-                    let revision = state.revision(&tab_id);
-                    let target = SessionTarget::new(connection.clone(), password.clone());
-                    let opening=Session::open_with_timeout(&connection,password,"Quervio - SQLCMD",timeout);
-                    let cancelled=async{loop{if cancel.is_cancelled(){break;}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};
-                    let mut next=tokio::select!{next=opening=>next.map_err(message)?,_=cancelled=>{outcome=Outcome::Cancelled;let _=events.send(sqlcmd_message(cancel.cancellation_message().into(),cancel.is_timed_out()));break 'steps;}};
-                    // Everything that can fail comes before the switch: the tab
-                    // is on one server or the other, never on the new one under
-                    // the old one's name and Environment.
-                    let info = match next.server_info().await {
-                        Ok(info) => info,
-                        Err(error) => {
-                            let _ = next.close().await;
-                            return Err(message(error));
-                        }
-                    };
-                    if !state
-                        .switch_target(&tab_id, revision, target, Some(connection.environment))
-                        .await
-                    {
-                        let _ = next.close().await;
-                        outcome = Outcome::Cancelled;
-                        break 'steps;
-                    }
-                    *active = next;
-                    let _=events.send(ExecutionEvent::SessionChanged{server:info,connection_id:known_target.then_some(connection.id.clone()),connection_name:connection.display_name().to_string()});
-                    let _ = events.send(sqlcmd_message(
-                        "SQLCMD changed the server for this Query Tab.".into(),
-                        false,
-                    ));
-                }
-            }
-        }
-        if let Some(writer) = output.as_mut() {
-            writer.flush().map_err(message)?;
-        }
-        if let Some(writer) = errors.as_mut() {
-            writer.flush().map_err(message)?;
-        }
-        Ok(())
-    }
-    .await;
-    if let Err(error) = result {
-        outcome = Outcome::Failed;
-        let _ = events.send(sqlcmd_message(error, true));
-    }
+    // However it ends, the running state is settled and the actual
+    // transactions reported below.
+    let outcome = sqlcmd::SqlcmdRun::new(&explorer, &run, &mut active, &options, events.clone())
+        .run(pending.script.steps)
+        .await;
     let settled = active.settle().await;
     let _ = events.send(ExecutionEvent::Finished {
         outcome,
@@ -743,7 +492,7 @@ impl Drop for Registration<'_> {
         if let Some(timer) = &self.timer {
             timer.abort();
         }
-        let mut running = self.state.running.lock().unwrap();
+        let mut running = self.state.running.lock().expect("lock poisoned");
         if running
             .get(&self.tab_id)
             .is_some_and(|current| current.same(&self.cancel))
@@ -755,7 +504,7 @@ impl Drop for Registration<'_> {
 
 /// What an Execution works with, taken from its tab in one step.
 struct Run<'a> {
-    session: Arc<tokio::sync::Mutex<Session>>,
+    session: SharedSession,
     results: SharedResults,
     registration: Registration<'a>,
 }
@@ -764,26 +513,26 @@ impl QueryState {
     fn revision(&self, tab_id: &str) -> u64 {
         self.revisions
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .get(tab_id)
             .copied()
             .unwrap_or(0)
     }
 
     fn bump_revision(&self, tab_id: &str) -> u64 {
-        let mut revisions = self.revisions.lock().unwrap();
+        let mut revisions = self.revisions.lock().expect("lock poisoned");
         let entry = revisions.entry(tab_id.to_string()).or_default();
         *entry += 1;
         *entry
     }
 
     /// Forgets a tab whole: its Session, and the output it kept.
-    async fn clear_tab(&self, tab_id: &str) -> Option<Arc<tokio::sync::Mutex<Session>>> {
+    async fn clear_tab(&self, tab_id: &str) -> Option<SharedSession> {
         let mut sessions = self.sessions.lock().await;
-        if let Some(cancel) = self.running.lock().unwrap().remove(tab_id) {
+        if let Some(cancel) = self.running.lock().expect("lock poisoned").remove(tab_id) {
             cancel.cancel();
         }
-        self.results.lock().unwrap().remove(tab_id);
+        self.results.lock().expect("lock poisoned").remove(tab_id);
         self.forget_session(&mut sessions, tab_id)
     }
 
@@ -795,16 +544,22 @@ impl QueryState {
 
     fn forget_session(
         &self,
-        sessions: &mut HashMap<String, Arc<tokio::sync::Mutex<Session>>>,
+        sessions: &mut HashMap<String, SharedSession>,
         tab_id: &str,
-    ) -> Option<Arc<tokio::sync::Mutex<Session>>> {
+    ) -> Option<SharedSession> {
         self.bump_revision(tab_id);
-        self.connections.lock().unwrap().remove(tab_id);
+        self.connections
+            .lock()
+            .expect("lock poisoned")
+            .remove(tab_id);
         self.sqlcmd
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .retain(|_, entry| entry.tab_id != tab_id);
-        self.environments.lock().unwrap().remove(tab_id);
+        self.environments
+            .lock()
+            .expect("lock poisoned")
+            .remove(tab_id);
         sessions.remove(tab_id)
     }
 
@@ -825,12 +580,12 @@ impl QueryState {
         }
         self.connections
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .insert(tab_id.to_string(), target);
         if let Some(environment) = environment {
             self.environments
                 .lock()
-                .unwrap()
+                .expect("lock poisoned")
                 .insert(tab_id.to_string(), environment);
         }
         true
@@ -838,10 +593,24 @@ impl QueryState {
 
     /// Starts an Execution. The Session is looked up and the Execution listed
     /// under one lock, so a tab closing meanwhile either has no Session here
-    /// or finds the Execution to cancel.
-    async fn start(&self, tab_id: &str, timeout_seconds: u64) -> CommandResult<Run<'_>> {
+    /// or finds the Execution to cancel. `allow` may still refuse it, told the
+    /// Session it runs on and that Session's Environment: under the same lock,
+    /// so that what it approves is where the script goes.
+    async fn start(
+        &self,
+        tab_id: &str,
+        timeout_seconds: u64,
+        allow: impl FnOnce(&SharedSession, Option<Environment>) -> CommandResult<()>,
+    ) -> CommandResult<Run<'_>> {
         let sessions = self.sessions.lock().await;
         let session = sessions.get(tab_id).cloned().ok_or(NOT_CONNECTED)?;
+        let environment = self
+            .environments
+            .lock()
+            .expect("lock poisoned")
+            .get(tab_id)
+            .copied();
+        allow(&session, environment)?;
         let registration = self.register(tab_id, timeout_seconds)?;
         Ok(Run {
             session,
@@ -857,7 +626,7 @@ impl QueryState {
         let results = SharedResults::default();
         self.results
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .insert(tab_id.to_string(), results.clone());
         results
     }
@@ -865,7 +634,7 @@ impl QueryState {
     fn register(&self, tab_id: &str, timeout_seconds: u64) -> CommandResult<Registration<'_>> {
         let cancel = CancelToken::new();
         {
-            let mut running = self.running.lock().unwrap();
+            let mut running = self.running.lock().expect("lock poisoned");
             if running.contains_key(tab_id) {
                 return Err("this Query Tab is already executing".into());
             }
@@ -887,7 +656,7 @@ impl QueryState {
         })
     }
 
-    async fn session(&self, tab_id: &str) -> CommandResult<Arc<tokio::sync::Mutex<Session>>> {
+    async fn session(&self, tab_id: &str) -> CommandResult<SharedSession> {
         self.sessions
             .lock()
             .await
@@ -901,9 +670,15 @@ impl QueryState {
     fn results(&self, tab_id: &str) -> CommandResult<SharedResults> {
         self.results
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .get(tab_id)
             .cloned()
+            .ok_or_else(|| GONE.to_string())
+    }
+
+    fn result_set(&self, tab_id: &str, set: usize) -> CommandResult<SharedResultSet> {
+        self.results(tab_id)?
+            .get(set)
             .ok_or_else(|| GONE.to_string())
     }
 
@@ -914,10 +689,9 @@ impl QueryState {
         set: usize,
         read: impl FnOnce(&quervio_core::results::ResultSet) -> T,
     ) -> CommandResult<T> {
-        let results = self.results(tab_id)?;
-        let sets = results.read().unwrap();
-        let set = sets.get(set).ok_or(GONE)?;
-        Ok(read(set))
+        let set = self.result_set(tab_id, set)?;
+        let set = set.read().expect("lock poisoned");
+        Ok(read(&set))
     }
 
     /// `with_set` on a blocking thread, for reads that walk a whole Result
@@ -929,14 +703,8 @@ impl QueryState {
         set: usize,
         read: impl FnOnce(&quervio_core::results::ResultSet) -> T + Send + 'static,
     ) -> CommandResult<T> {
-        let results = self.results(tab_id)?;
-        tokio::task::spawn_blocking(move || {
-            let sets = results.read().unwrap();
-            let set = sets.get(set).ok_or(GONE)?;
-            Ok(read(set))
-        })
-        .await
-        .map_err(message)?
+        let set = self.result_set(tab_id, set)?;
+        blocking(move || Ok(read(&set.read().expect("lock poisoned")))).await
     }
 }
 
@@ -949,7 +717,7 @@ pub struct QuerySessionInfo {
     connection_name: String,
 }
 
-async fn close_session(session: Option<Arc<tokio::sync::Mutex<Session>>>) {
+async fn close_session(session: Option<SharedSession>) {
     if let Some(session) = session.and_then(|shared| Arc::try_unwrap(shared).ok()) {
         let _ = session.into_inner().close().await;
     }
@@ -986,17 +754,17 @@ pub async fn query_open(
     state
         .sqlcmd
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .retain(|_, entry| entry.tab_id != tab_id);
     state
         .connections
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .insert(tab_id.clone(), target);
     state
         .environments
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .insert(tab_id.clone(), connection.environment);
     let previous = sessions.insert(tab_id, Arc::new(tokio::sync::Mutex::new(session)));
     drop(sessions);
@@ -1018,7 +786,7 @@ pub async fn query_databases(
     let target = state
         .connections
         .lock()
-        .unwrap()
+        .expect("lock poisoned")
         .get(&tab_id)
         .cloned()
         .ok_or("this Query Tab is not connected")?;
@@ -1060,24 +828,29 @@ pub async fn query_execute(
     allow_destructive: bool,
     on_event: Channel<Delivery>,
 ) -> CommandResult<Outcome> {
-    let environment = state.environments.lock().unwrap().get(&tab_id).copied();
-    if options.plan_mode != "estimated"
-        && !allow_destructive
-        && needs_confirmation(environment, &script, base_line)
-    {
-        return Err(UNCONFIRMED.into());
-    }
-    if options.plan_mode == "estimated" && script.to_ascii_uppercase().contains("SHOWPLAN_") {
+    // Only an estimated plan runs nothing.
+    let estimated = options.plan_mode == PlanMode::Estimated;
+    if estimated && script.to_ascii_uppercase().contains("SHOWPLAN_") {
         return Err(
             "Remove explicit SHOWPLAN settings before requesting an estimated plan.".into(),
         );
     }
-    let run = state.start(&tab_id, options.timeout_seconds).await?;
+    let run = state
+        .start(&tab_id, options.timeout_seconds, |_, environment| {
+            if !estimated
+                && !allow_destructive
+                && needs_confirmation(environment, &script, base_line)
+            {
+                return Err(UNCONFIRMED.into());
+            }
+            Ok(())
+        })
+        .await?;
     let mut active = run.session.lock().await;
-    let plan_setup = match options.plan_mode.as_str() {
-        "estimated" => Some(("SET SHOWPLAN_XML ON", "SET SHOWPLAN_XML OFF")),
-        "actual" => Some(("SET STATISTICS XML ON", "SET STATISTICS XML OFF")),
-        _ => None,
+    let plan_setup = match options.plan_mode {
+        PlanMode::Estimated => Some(("SET SHOWPLAN_XML ON", "SET SHOWPLAN_XML OFF")),
+        PlanMode::Actual => Some(("SET STATISTICS XML ON", "SET STATISTICS XML OFF")),
+        PlanMode::None => None,
     };
     if let Some((setup, _)) = plan_setup {
         active.command(setup).await.map_err(message)?;
@@ -1122,8 +895,10 @@ pub async fn query_execute(
     } else {
         Ok(Vec::new())
     };
-    if restored.is_ok() {
-        if let Some(mut event) = finished {
+    if restored.is_ok()
+        && let Some(mut event) = finished
+    {
+        {
             // Counted again: the plan setting may have hidden them.
             if let ExecutionEvent::Finished {
                 open_transactions, ..
@@ -1199,12 +974,23 @@ where
     Ok(usize::try_from(value).unwrap_or(usize::MAX))
 }
 
+/// The execution plan to report with an Execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanMode {
+    #[default]
+    None,
+    /// The plan alone: the script does not run.
+    Estimated,
+    Actual,
+}
+
 /// Per-Execution options from the user's settings.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteOptions {
     #[serde(default)]
-    plan_mode: String,
+    plan_mode: PlanMode,
     /// Seconds before the query is cancelled; 0 waits forever.
     #[serde(deserialize_with = "deserialize_u64_lenient")]
     timeout_seconds: u64,
@@ -1234,7 +1020,7 @@ impl ExecuteOptions {
 
 #[tauri::command]
 pub fn query_cancel(state: State<'_, QueryState>, tab_id: String) {
-    if let Some(cancel) = state.running.lock().unwrap().get(&tab_id) {
+    if let Some(cancel) = state.running.lock().expect("lock poisoned").get(&tab_id) {
         cancel.cancel();
     }
 }
@@ -1266,9 +1052,14 @@ pub async fn result_find(
     after: Option<[usize; 2]>,
     backwards: bool,
 ) -> CommandResult<Option<[usize; 2]>> {
+    let direction = if backwards {
+        SearchDirection::Backwards
+    } else {
+        SearchDirection::Forwards
+    };
     state
         .read_set(&tab_id, set, move |set| {
-            set.find_cell(&query, after, backwards)
+            set.find_cell(&query, after, direction)
         })
         .await
 }
@@ -1283,24 +1074,21 @@ pub async fn result_sort(
     column: Option<usize>,
     direction: SortDirection,
 ) -> CommandResult<()> {
-    let results = state.results(&tab_id)?;
-    tokio::task::spawn_blocking(move || -> CommandResult<()> {
-        // Computed under the read lock, so a later Result Set of the same
-        // Execution can still stream in; only installing it needs the write lock.
-        let order = {
-            let sets = results.read().unwrap();
-            sets.get(set)
-                .ok_or(GONE)?
-                .sorted(column.map(|column| (column, direction)))
-        };
-        let mut sets = results.write().unwrap();
-        match sets.get_mut(set).is_some_and(|set| set.apply(order)) {
-            true => Ok(()),
-            false => Err("The results changed while sorting; sort again.".into()),
+    let set = state.result_set(&tab_id, set)?;
+    blocking(move || {
+        // Computed under the read lock, so the grid goes on reading; only
+        // installing the order needs the write lock.
+        let order = set
+            .read()
+            .expect("lock poisoned")
+            .sorted(column.map(|column| (column, direction)));
+        if set.write().expect("lock poisoned").apply(order) {
+            Ok(())
+        } else {
+            Err("The results changed while sorting; sort again.".into())
         }
     })
     .await
-    .map_err(message)?
 }
 
 /// The full text of one cell, for the value viewer.
@@ -1355,8 +1143,8 @@ pub async fn result_copy(
                 columns: selection.column_count(),
             };
             let text = match format {
-                CopyFormat::Text => selection.copy_text(false),
-                CopyFormat::TextWithHeaders => selection.copy_text(true),
+                CopyFormat::Text => selection.copy_text(Headers::Omitted),
+                CopyFormat::TextWithHeaders => selection.copy_text(Headers::Included),
                 CopyFormat::Markdown => selection.markdown(),
             };
             (text, summary)
@@ -1381,8 +1169,11 @@ pub async fn result_export_markdown(
 
 /// Destructive Statements in a script, checked before running it on Production.
 #[tauri::command]
-pub fn query_check(script: String, base_line: u32) -> quervio_core::guard::Check {
-    quervio_core::guard::check(&script, base_line)
+pub async fn query_check(
+    script: String,
+    base_line: u32,
+) -> CommandResult<quervio_core::guard::Check> {
+    blocking(move || Ok(quervio_core::guard::check(&script, base_line))).await
 }
 
 /// Switches the Query Tab's Session to `database` and returns the database
@@ -1394,7 +1185,12 @@ pub async fn query_use_database(
     tab_id: String,
     database: String,
 ) -> CommandResult<String> {
-    if state.running.lock().unwrap().contains_key(&tab_id) {
+    if state
+        .running
+        .lock()
+        .expect("lock poisoned")
+        .contains_key(&tab_id)
+    {
         return Err("wait for the running query to finish".into());
     }
     let session = state.session(&tab_id).await?;
@@ -1413,7 +1209,7 @@ pub async fn query_use_database(
         let mut target = state
             .connections
             .lock()
-            .unwrap()
+            .expect("lock poisoned")
             .get(&tab_id)
             .cloned()
             .ok_or("Query connection is unavailable.")?;
@@ -1449,9 +1245,14 @@ pub async fn query_end_transactions(
     tab_id: String,
     commit: bool,
 ) -> CommandResult<EndedTransactions> {
+    let how = if commit {
+        TransactionEnd::Commit
+    } else {
+        TransactionEnd::RollBack
+    };
     let shared = state.session(&tab_id).await?;
     let mut session = shared.lock().await;
-    match session.end_transactions(commit).await {
+    match session.end_transactions(how).await {
         Ok(remaining) => Ok(EndedTransactions {
             remaining,
             session_closed: None,
@@ -1478,7 +1279,7 @@ mod tests {
             "SELECT 1\nGO\n:setvar T dbo.Orders\nDELETE FROM $(T)",
             None,
             10,
-            false,
+            FileAccess::Denied,
         )
         .unwrap();
         let check = sqlcmd_check(&script);
@@ -1502,7 +1303,7 @@ mod tests {
             ":connect elsewhere\nTRUNCATE TABLE dbo.Log",
             None,
             0,
-            false,
+            FileAccess::Denied,
         )
         .unwrap();
         let check = sqlcmd_check(&connected);
@@ -1512,7 +1313,7 @@ mod tests {
             &check
         ));
 
-        let safe = quervio_core::sqlcmd::prepare("SELECT 1", None, 0, false).unwrap();
+        let safe = quervio_core::sqlcmd::prepare("SELECT 1", None, 0, FileAccess::Denied).unwrap();
         assert!(!sqlcmd_needs_confirmation(
             None,
             &safe,
@@ -1545,7 +1346,7 @@ mod tests {
             "SELECT 1\nGO\nSELECT * FROM missing",
             Some(std::path::Path::new("C:/work/report.sql")),
             0,
-            false,
+            FileAccess::Denied,
         )
         .unwrap();
         let lines: Vec<_> = script
@@ -1626,7 +1427,8 @@ mod tests {
             ":exit(UPDATE dbo.Accounts SET Balance = 0)",
             ":exit(ALTER TABLE dbo.Users DROP COLUMN Email)",
         ] {
-            let script = quervio_core::sqlcmd::prepare(payload, None, 0, false).unwrap();
+            let script =
+                quervio_core::sqlcmd::prepare(payload, None, 0, FileAccess::Denied).unwrap();
             let check = sqlcmd_check(&script);
             assert!(
                 !check.findings.is_empty(),
@@ -1647,7 +1449,7 @@ mod tests {
         }
 
         for safe in [":exit(SELECT 1)", ":exit()"] {
-            let script = quervio_core::sqlcmd::prepare(safe, None, 0, false).unwrap();
+            let script = quervio_core::sqlcmd::prepare(safe, None, 0, FileAccess::Denied).unwrap();
             let check = sqlcmd_check(&script);
             assert!(!sqlcmd_needs_confirmation(
                 Some(Environment::Production),
@@ -1682,6 +1484,26 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_mode_it_does_not_know_is_refused_rather_than_run() {
+        let options = |mode: serde_json::Value| {
+            serde_json::from_value::<ExecuteOptions>(serde_json::json!({
+                "planMode": mode, "timeoutSeconds": 0, "maxRows": 0, "maxCellBytes": 0,
+            }))
+            .map(|options| options.plan_mode)
+        };
+        for (name, mode) in [
+            ("none", PlanMode::None),
+            ("estimated", PlanMode::Estimated),
+            ("actual", PlanMode::Actual),
+        ] {
+            assert_eq!(options(name.into()).unwrap(), mode);
+        }
+        for unknown in ["Estimated", "estimate", ""] {
+            assert!(options(unknown.into()).is_err(), "{unknown:?}");
+        }
+    }
+
+    #[test]
     fn write_markdown_file_writes_atomically_without_leaving_temp_files() {
         use quervio_core::results::{ColumnKind, ResultColumn, ResultSet};
         let dir = std::env::temp_dir().join(format!("quervio-md-test-{}", uuid::Uuid::new_v4()));
@@ -1697,7 +1519,7 @@ mod tests {
         let leftover: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().contains(".partial."))
+            .filter(|e| e.file_name() != "report.md")
             .collect();
         assert!(leftover.is_empty(), "leftover temp files: {leftover:?}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1712,7 +1534,8 @@ mod tests {
             .lock()
             .unwrap()
             .insert("tab-1".into(), Environment::Production);
-        let script = quervio_core::sqlcmd::prepare("SELECT 1", None, 0, false).unwrap();
+        let script =
+            quervio_core::sqlcmd::prepare("SELECT 1", None, 0, FileAccess::Denied).unwrap();
         state.sqlcmd.lock().unwrap().insert(
             "tok".into(),
             PendingSqlcmd {
@@ -1748,7 +1571,7 @@ mod tests {
         }));
         assert!(unwound.is_err());
         assert!(state.running.lock().unwrap().is_empty());
-        assert!(state.start("tab-1", 0).await.is_err());
+        assert!(state.start("tab-1", 0, |_, _| Ok(())).await.is_err());
         assert!(state.running.lock().unwrap().is_empty());
     }
 
@@ -1848,14 +1671,16 @@ mod tests {
                 kind: ColumnKind::Text,
             }])
         };
-        state.fresh_results("tab-1").write().unwrap().push(set());
+        state.fresh_results("tab-1").push(set());
         // An export under way holds the last output for as long as it takes.
-        let exporting = state.results("tab-1").unwrap();
+        let exporting = state.result_set("tab-1", 0).unwrap();
         let reading = exporting.read().unwrap();
         let next = state.fresh_results("tab-1");
-        assert!(next.try_write().is_ok_and(|sets| sets.is_empty()));
-        assert_eq!(reading.len(), 1);
-        assert!(state.with_set("tab-1", 0, |_| ()).is_err());
+        assert!(next.is_empty());
+        next.push(set());
+        assert!(next.get(0).unwrap().try_write().is_ok());
+        assert_eq!(reading.columns().len(), 1);
+        assert!(state.with_set("tab-1", 1, |_| ()).is_err());
     }
 
     #[tokio::test]
