@@ -382,6 +382,8 @@ test("the Microsoft bridge runs only after its terms are accepted", async ({ pag
 
 test("SQL Tools Service is offered at first use and downloaded only on request", async ({ page }) => {
   await page.goto("/?mock&offer");
+  // The mock is imported after the page's load event: the app shows once it is there.
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).waitFor();
   await page.evaluate(() => {
     const w = window as unknown as HeldWindow & { installs: number };
     const invoke = w.__TAURI_INTERNALS__.invoke;

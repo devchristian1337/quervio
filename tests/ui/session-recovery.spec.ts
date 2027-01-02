@@ -67,6 +67,7 @@ test("warns on autosave failure and retries without losing editor text", async (
 
 test("the app starts and says so when the saved connections cannot be read", async ({ page }) => {
   await page.goto("/?mock");
+  await page.getByRole("button", { name: "New query on Mock server", exact: true }).waitFor();
   await expect(page.getByText("Your saved connections could not be read")).toHaveCount(0);
   await page.evaluate(() => localStorage.setItem("quervio.mock.connectionsUnreadable", "corrupt JSON: EOF while parsing"));
   await page.reload();

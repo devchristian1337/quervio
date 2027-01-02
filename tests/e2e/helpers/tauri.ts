@@ -285,6 +285,32 @@ async function describeFailedPaste(expected: string): Promise<string> {
 }
 
 /**
+ * Waits until a click in the middle of the editor is one Monaco handles. The editor counts
+ * as displayed from the moment it is mounted, but draws its lines some frames later: until
+ * then a click takes the focus away from it. And as the output panel opens, the editor
+ * shrinks: the middle measured just before is then the divider below it.
+ */
+async function waitForEditorToSettle(): Promise<void> {
+  let last = "";
+  await browser.waitUntil(
+    async () => {
+      const place = await browser.execute(() => {
+        const editor = document.querySelector(".monaco-editor");
+        if (!editor) return "";
+        const { x, y, width, height } = editor.getBoundingClientRect();
+        const middle = document.elementFromPoint(x + width / 2, y + height / 2);
+        const drawn = editor.contains(middle) && middle?.closest(".view-lines");
+        return drawn ? [x, y, width, height].join() : "";
+      });
+      const settled = place !== "" && place === last;
+      last = place;
+      return settled;
+    },
+    { timeout: 15000, interval: 100, timeoutMsg: "Monaco editor was never drawn and still" },
+  );
+}
+
+/**
  * Replaces the active Monaco editor's text via real OS clipboard paste (Ctrl+A, Ctrl+V),
  * which works reliably in production Vite bundles without exposing window.monaco globals.
  */
@@ -293,12 +319,13 @@ export async function typeInMonaco(sql: string): Promise<void> {
   await editor.waitForDisplayed({ timeout: 15000 });
   await invokeTauri("clipboard_write", { text: sql });
   await browser.execute(recordPaste);
+  await waitForEditorToSettle();
   await editor.click();
-  await browser.pause(100);
-  await browser.keys(["Control", "a"]);
-  await browser.pause(50);
-  await browser.keys(["Control", "v"]);
   try {
+    await browser.waitUntil(async () => (await browser.execute(pasteState)).focusInEditor, { timeout: 5000, interval: 50 });
+    await browser.keys(["Control", "a"]);
+    await browser.pause(50);
+    await browser.keys(["Control", "v"]);
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
