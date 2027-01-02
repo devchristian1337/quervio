@@ -41,6 +41,17 @@ cargo test --workspace
 pnpm test
 ```
 
+CI also checks the format and the lints, on Windows and Linux. The rules are in
+`[workspace.lints]` of `Cargo.toml` and in `clippy.toml`:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+CI pins the Rust version of this check, so that a new clippy does not fail an
+unrelated change: raise it in `.github/workflows/ci.yml`, with what it then asks for.
+
 Integration tests run against SQL Server 2022 in Docker. Copy `.env.example` to `.env` and set a unique local `QUERVIO_TEST_PASSWORD` first, then:
 
 ```bash

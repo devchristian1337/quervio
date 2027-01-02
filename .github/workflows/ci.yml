@@ -83,6 +83,36 @@ jobs:
           node scripts/generate-notices.mjs --check
           node --test scripts/check-packages.test.mjs
 
+  # Each system checks the code only it compiles.
+  lint:
+    name: Rust format and lints (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    env:
+      # Pinned: a new clippy must not fail an unrelated change.
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
+      - name: Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      # Compiled dependencies only: Quervio's own crates are always rebuilt.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Lints (test-profile feature)
+        run: cargo clippy --locked -p quervio --all-targets --features test-profile -- -D warnings
+
   # Apart from the desktop job, as they need no Rust, and in two halves.
   ui:
     name: Browser tests (${{ matrix.os }}, ${{ matrix.half }}/2)
