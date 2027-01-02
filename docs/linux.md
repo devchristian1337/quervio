@@ -126,7 +126,8 @@ Compilation and packaging are separate: `scripts/bundle-linux.sh` can recreate
 the packages from an already compiled release executable, preparing the resources
 and verifying the bridge again without recompiling Rust.
 
-To add Flatpak you need `flatpak`, `flatpak-builder`, `dpkg-deb` and the GNOME 50
+To add Flatpak you need `flatpak`, `flatpak-builder`, `dpkg-deb`, `desktop-file-edit`,
+`appstreamcli` with its `compose` command (`appstream-compose` on Ubuntu) and the GNOME 50
 runtime/SDK available from the Flathub remote configured for the user:
 
 ```bash

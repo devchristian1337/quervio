@@ -4,7 +4,7 @@
   "runtime-version": "50",
   "sdk": "org.gnome.Sdk",
   "command": "quervio",
-  "rename-icon": "quervio",
+  "appstream-compose": false,
   "finish-args": [
     "--share=network", "--share=ipc", "--socket=wayland", "--socket=fallback-x11",
     "--device=dri", "--talk-name=org.freedesktop.secrets", "--filesystem=home"
@@ -12,17 +12,7 @@
   "modules": [{
     "name": "quervio",
     "buildsystem": "simple",
-    "build-commands": [
-      "install -Dm755 usr/bin/quervio /app/bin/quervio",
-      "mkdir -p /app/lib /app/share/icons",
-      "cp -a usr/lib/Quervio /app/lib/Quervio",
-      "cp -a usr/share/icons/. /app/share/icons/",
-      "install -Dm644 usr/share/applications/Quervio.desktop /app/share/applications/com.quervio.app.desktop",
-      "install -Dm644 com.quervio.app.metainfo.xml /app/share/metainfo/com.quervio.app.metainfo.xml"
-    ],
-    "sources": [
-      { "type": "dir", "path": "payload" },
-      { "type": "file", "path": "com.quervio.app.metainfo.xml" }
-    ]
+    "build-commands": ["cp -a bin lib share /app/"],
+    "sources": [{ "type": "dir", "path": "app" }]
   }]
 }
